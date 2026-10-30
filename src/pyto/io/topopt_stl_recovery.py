@@ -93,7 +93,6 @@ def _void_field(vtu):
     if raw_density.size == expected_size:
         # structured grid
         grid_density = raw_density.reshape((nx, ny, nz), order='F')
-        #grid_density = raw_density.reshape((nx, ny, nz), order='C')
 
     else:
         print(f"Mismatch: Points {raw_density.size} vs Grid {expected_size}. Resampling to structured grid...")

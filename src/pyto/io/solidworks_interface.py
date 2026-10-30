@@ -59,7 +59,6 @@ class SolidWorksInterface:
             myDimension = model.Parameter(dimensionName)
             return myDimension.SystemValue
         except Exception as e:
-            #print(f"Error: {str(e)}")
             return False
         
     
@@ -85,7 +84,6 @@ class SolidWorksInterface:
             if not success:
                 return False
             if not self.isBodyValid():
-                #print("Body is invalid after dimension change.")
                 return False
             success = self.checkAllFeatures()
             if not success:
@@ -93,7 +91,6 @@ class SolidWorksInterface:
 
             return True
         except Exception as e:
-            #print(f"Error: {str(e)}")
             return False
         
     def setDimension(self,dimensionName, value):
@@ -105,14 +102,12 @@ class SolidWorksInterface:
             if not success:
                 return False
             if not self.isBodyValid():
-                #print("Body is invalid after dimension change.")
                 return False
             success = self.checkAllFeatures()
             if not success:
                 return False
             return True
         except Exception as e:
-            #print(f"Error: {str(e)}")
             return False
         
     def getMassProperties(self):
@@ -142,7 +137,6 @@ class SolidWorksInterface:
             else:
                 return False
         except Exception as e:  
-            #print(f"Error: {str(e)}")
             return False
      
     def saveSTL(self, fileName):

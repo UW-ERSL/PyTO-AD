@@ -270,7 +270,6 @@ class TetMesher:
             # Distribute the force over the triangle nodes
             for node in tri:
                 force_vector[node] += q * tri_area / 3.0
-        # print(f"Total area of triangles: {total_area}")
         return force_vector/total_area
     
     def integrate_function_over_surface_triangles(self, func, tri_surface_indices): 
@@ -311,7 +310,6 @@ class TetMesher:
             q = func(center)
             for node in tri:
                 force_vector[node] += q * tri_area / 3.0
-        # print(f"Total area of triangles: {total_area}")
         return force_vector
     
     def compute_surface_triangle_properties(self):
@@ -406,43 +404,6 @@ class TetMesher:
         boundary_nodes = np.unique(self.surface_triangles.flatten())
         return boundary_nodes
 
-    # def get_element_containing_point(self, point: np.ndarray) -> tuple: 
-    #     """Find the element that contains the given point in a tetrahedral mesh and compute its shape functions.
-        
-    #     Args:
-    #         point: Array of shape (3,) containing x, y, z coordinates.
-            
-    #     Returns:
-    #         tuple: (Index of the element containing the point, Shape function values at the point),
-    #             or (-1, None) if no element is found.
-    #     """
-    #     # Iterate through all elements to find the one containing the point
-    #     for elem_idx, elem_nodes in enumerate(self.elems):
-    #         # Get vertices of the tetrahedron
-    #         vertices = self.node_xyz[elem_nodes]  # Shape: (4, 3)
-
-    #         # Compute the matrix for barycentric coordinates
-    #         bary_matrix = np.vstack([
-    #             vertices.T,
-    #             np.ones((1, 4))
-    #         ])  # Shape: (4, 4)
-
-    #         # Add the point to compute barycentric coordinates
-    #         point_extended = np.append(point, 1)
-            
-    #         # Solve for barycentric coordinates
-    #         try:
-    #             bary_coords = np.linalg.solve(bary_matrix, point_extended)
-    #         except np.linalg.LinAlgError:
-    #             continue  # Skip elements with degenerate tetrahedra
-
-    #         # Check if all barycentric coordinates are between 0 and 1 (inclusive)
-    #         if np.all(bary_coords >= 0) and np.all(bary_coords <= 1):
-    #             # Compute shape function values (they are equal to barycentric coordinates for tet4)
-    #             shape_functions = bary_coords
-    #             return elem_idx, shape_functions
-
-    #     return -1, None  # No containing element foun
     
     def get_element_containing_point(self, point: np.ndarray) -> tuple: 
         """Efficiently find the element containing a point in a tetrahedral mesh and compute its shape functions.

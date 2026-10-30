@@ -536,19 +536,6 @@ if __name__ == "__main__":
     solver = Solvers.SPSOLVE  # default, see below
     dsolver = deflation.DeflationSolver(use_gpu=False)
 
-    # if to_params.nDOFDesired > DIRECT_SOLVER_DOF_CUTOFF:
-    #     # Typically PARDISO, but DPCG for large DOF problems
-    #     solver = lin_solv.Solvers.DPCG
-    #     nGroups = min(
-    #         dsolver.maxGroups,
-    #         max(
-    #             dsolver.minGroups,
-    #             round(3 * mesh.num_nodes / dsolver.dofPerGroup),
-    #         ),
-    #     )
-    #     dsolver.create_deflation_groups(mesh, nGroups)
-    #     dsolver.create_deflation_matrix(mesh)
-    #     dsolver.W = dsolver.W[bc.free_dofs, :]
 
     if to_problem in StructuralTOExamples:
         fe_solver = hex_structural_fea.HexStructuralFEA(
@@ -577,7 +564,6 @@ if __name__ == "__main__":
     print("nElem: ", fe_solver.mesh.num_elems)    
     
     title = f'nNodes: {fe_solver.mesh.num_nodes}, nElem: {fe_solver.mesh.num_elems}'
-    #fe_solver.plot_mesh(title = title, save_path = None)
     
     plot_progress = True
     print_progress = True

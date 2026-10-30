@@ -337,7 +337,6 @@ class HexStructuralFEA:
      
 
       self.elemStrainEnergy = 0.5 * np.sum(strain * eStress, axis=1)  # Element-wise strain energy
-      #print(f"Maximum von Mises stress: {np.max(self.vonMisesStress):.4e}")
       return 
 #################################################################
   def plot_mesh(self, title = None,plot_bc = True,rel_arrow_scale = 0.5,
@@ -612,7 +611,6 @@ class HexStructuralFEA:
 
     # Save image if path is provided
     if save_path:
-      #plotter.show(screenshot = save_path)
       plotter.screenshot(save_path)
       plotter.close()
     else:
@@ -870,7 +868,6 @@ if __name__ == "__main__":
   if (solver == linear_solvers.Solvers.DPCG):
     nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
     dsolver.create_deflation_groups(mesh, nGroups)
-    #dsolver.plot_deflation_groups(mesh)
     dsolver.create_deflation_matrix(mesh)
     dsolver.W = dsolver.W[bc.free_dofs, :]
   

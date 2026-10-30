@@ -121,10 +121,8 @@ class largeDeformationFEA:
         success = False
         n_dof = 3*self.mesh.num_nodes
         self.sol = np.zeros(n_dof)
-        #areaof_forceappliedface = self.mesh.bbox.ly*self.mesh.bbox.lz
         self.neuman_force=self.bc.force
         self.nodal_dirichlet = self.bc.dirichlet_values
-        #neuman_force_on_face = self.neuman_force*areaof_forceappliedface
         self.delta_sol = np.zeros(n_dof)
         fixed_dofs = self.bc.fixed_dofs
         free_dofs = self.free_dof = self.bc.free_dofs
@@ -145,9 +143,6 @@ class largeDeformationFEA:
                 
                 b = self.F
 
-                # u_fixed = np.empty_like(fixed_dofs, dtype=b.dtype)
-                # for idx, i in enumerate(fixed_dofs):
-                #     u_fixed[idx] = self.delta_sol[i].item()
 
 
                 K_free_rows = self.K[free_dofs, :]
@@ -168,10 +163,8 @@ class largeDeformationFEA:
                 else:
                     print('Solver not implemented')
 
-                #d_u = np.zeros(n_dof, dtype=b.dtype)
                 self.delta_sol[free_dofs] = d_u_free
 
-                #self.delta_sol = d_u
 
                 if iter == 1:
                     self.sol += self.delta_sol
@@ -183,7 +176,6 @@ class largeDeformationFEA:
                 
                 if verbose:
                     print(f'{iter}\t {err:E}\t {errb:E}')
-            #plots.plotMesh(self.mesh, bc=self.boundary_conditions, u=self.sol, title = 'Large Deformation Beam')
         success = True if err < tol else False        
         self.u = self.sol[::3]
         self.v = self.sol[1::3]
@@ -472,7 +464,6 @@ class largeDeformationFEA:
         
         # Save image if path is provided
         if save_path:
-        #plotter.show(screenshot = save_path)
             plotter.screenshot(save_path)
             plotter.close()
         else:
@@ -596,7 +587,6 @@ class largeDeformationFEA:
         
         # Save image if path is provided
         if save_path:
-            #plotter.show(screenshot = save_path)
             plotter.screenshot(save_path)
             plotter.close()
         else:
@@ -620,7 +610,6 @@ def compute_K_global(n_elements, elemArray, node_xyz, sol, grad_n, dof_per_elem,
             print(f'Element {elem}: det(F) < 0')
             continue
         dof = np.vstack((3*elem_nodes, 3*elem_nodes + 1, 3*elem_nodes + 2))
-        #dof = dof.reshape(-1, order='F')
         dof = dof.T.flatten()
 
         # Create temp matrix by replicating dof myDOFPerElem times
@@ -659,7 +648,6 @@ def compute_element_stiffness_finite_strain_spatial_conf(grad_n, dof_per_elem, w
     k_material = np.zeros((dof_per_elem, dof_per_elem))
     k_geometric = np.zeros((dof_per_elem, dof_per_elem))
     f_elem = np.zeros(dof_per_elem)
-    #xi_gq = xi  # Quadrature points
     wt_gq = wt  # Quadrature weights
     num_gq = len(wt_gq)
     
@@ -688,7 +676,6 @@ def compute_k_elem(num_gq, grad_n_cell, wt_gq, position_nodes, sol, nodes, k_mat
 
         J_F = np.linalg.det(F)
         if J_F < 0:
-            #print('Determinant of elem F negative')
             return None
             
         stress = kirchhoff_stress(material_model, shearModulus, bulkModulus, b, J_F)

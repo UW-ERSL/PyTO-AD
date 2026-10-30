@@ -218,7 +218,6 @@ if __name__ == "__main__":
         nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*quadratic_tet_mesh.num_nodes/dsolver.dofPerGroup)))
         print('Number of deflation groups: ', nGroups)
         dsolver.create_deflation_groups(quadratic_tet_mesh, nGroups)
-        #dsolver.plot_deflation_groups(quadratic_tet_mesh)
         dsolver.create_deflation_matrix(quadratic_tet_mesh)
         dsolver.W = dsolver.W[bc.free_dofs, :]
   

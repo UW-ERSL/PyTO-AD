@@ -32,7 +32,6 @@ from pyto.io.topopt_stl_recovery import (DEFAULT_GAUSSIAN_SIGMA, DEFAULT_SMOOTHI
                                          recovered_volume_check, subtract_voids_from_stl)
 
 #This is optional; requires win32com
-#from solidworks_interface import SolidWorksInterface
 """
 
 
@@ -551,11 +550,6 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def handle_button_click(self, config):
         """button click handler"""
-        # cam_pos = self.plotter.camera_position
-        # print("="*60)
-        # print(f"Camera Position:")
-        # print(f"plotter.camera_position = {cam_pos}")
-        # print("="*60)
         if not self.check_button_availability(config):
             return
             
@@ -1245,11 +1239,6 @@ class GeometryWindow(QtWidgets.QDialog):
         load_btn.clicked.connect(self.load_geometry)
         layout.addWidget(load_btn)
 
-        # # Add Update Geometry button
-        # self.update_btn = QtWidgets.QPushButton("Update Geometry")
-        # self.update_btn.clicked.connect(self.update_geometry)
-        # self.update_btn.setEnabled(False)  # Initially disabled
-        # layout.addWidget(self.update_btn)
 
         get_stl_btn = QtWidgets.QPushButton("Get STL from SolidWorks")
         get_stl_btn.clicked.connect(self.get_stl_from_solidworks)
@@ -1930,16 +1919,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
 
     def convert_forces_to_base_units(self, forces):
         """Convert forces from current units to base units"""
-        # current_unit_system = self.parent.settings.unit_system
-        # if current_unit_system == "MKS":
-        #     return forces
         
-        # converted = {}
-        # for axis, force_value in forces.items():
-        #     converted[axis] = self.parent.settings.convert_force(
-        #         force_value, current_unit_system, "MKS"
-        #     )
-        # return converted
         return forces
 
     def get_force_values(self):
@@ -2987,10 +2967,8 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
             
             # Store text actor
             self.store_actor(text_actor, config)
-            #print(f"Successfully created text actor for {config['label']}")
             
         except Exception as e:
-            #print(f"Error creating text label for {config['label']}: {e}")
             # Fallback: try simpler text creation
             text_actor = self.parent.plotter.add_point_labels(
                 [text_pos], [text],
@@ -3821,7 +3799,6 @@ class AnalysisWindow(QtWidgets.QDialog):
             nGroups = min(self.parent.dsolver.maxGroups, max(self.parent.dsolver.minGroups, round(3*self.parent.hex_mesh.num_nodes/self.parent.dsolver.dofPerGroup)))
             self.parent.dsolver.create_deflation_groups(self.parent.hex_mesh, nGroups)
             self.parent.dsolver.create_deflation_matrix(self.parent.hex_mesh)
-            #self.parent.dsolver.W = self.parent.dsolver.W[bc.free_dofs, :]
         else:
             self.parent.dsolver = None
         
@@ -4484,13 +4461,8 @@ class TopOptOptionsWindow(QtWidgets.QDialog):
             scale = float(scale)
 
         bbox = self.parent.stl_geom.get_bounding_box()
-        # model_size = max(bbox[1]-bbox[0], bbox[3]-bbox[2], bbox[5]-bbox[4])
         
-        # shaft_radius = model_size * 0.002 
-        # tip_radius = model_size * 0.004     
-        # tip_length = model_size * 0.02
 
-        #bbox = self.parent.stl_geom.get_bounding_box()
         # Calculate the diagonal length of the bounding box
         dx = bbox[1] - bbox[0]
         dy = bbox[3] - bbox[2]
@@ -4619,7 +4591,6 @@ class TopOptOptionsWindow(QtWidgets.QDialog):
         self.parent.message_text.append(f"TopOpt options applied successfully. Options stored: {len(constraints)} categories")
         
         # ADD DEBUG: Print the LivVar state to verify
-        #print(f"DEBUG: LivVar topopt state: {self.parent.LivVar.get('topopt', {})}")
 
         # Notify display options window
         self.parent.notify_display_options_update()
@@ -5012,7 +4983,6 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             
             # Render the updated scene
             self.parent.plotter.render()
-            #QtCore.QCoreApplication.processEvents()
        
             
         except Exception as e:
@@ -5985,11 +5955,6 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
             for name in list(self.parent.plotter.scalar_bars.keys()):
                 self.parent.plotter.remove_scalar_bar(name)
 
-    # def remove_scalar_bar(self):
-    #     """Remove all scalar bars from the plotter."""
-    #     if hasattr(self.parent.plotter, 'scalar_bars'):
-    #         for name in list(self.parent.plotter.scalar_bars.keys()):
-    #             self.parent.plotter.remove_scalar_bar(name)
                     
     def showEvent(self, event):
         """Update options when window is shown"""

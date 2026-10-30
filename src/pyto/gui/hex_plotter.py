@@ -74,12 +74,6 @@ class HexFEAPlotter:
         else:
             # QtInteractor/BackgroundPlotter - use add_text() instead
             pass
-            # plotter.add_text(
-            #     title = title, 
-            #     position='upper_edge',
-            #     font_size=font_size, 
-            #     color='black'
-            # )
     
     def _safe_show(self, plotter, interactive_update=True, auto_close=True):
         if hasattr(plotter, 'iren'):

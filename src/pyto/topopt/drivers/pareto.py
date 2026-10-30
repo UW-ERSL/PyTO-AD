@@ -51,7 +51,6 @@ def run_pareto_topopt(to_problem):
 		# Create deflation solver object
 		nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
 		dsolver.create_deflation_groups(mesh, nGroups)
-		#dsolver.plot_deflation_groups(mesh)
 		dsolver.create_deflation_matrix(mesh)
 
 	
@@ -74,9 +73,7 @@ def run_pareto_topopt(to_problem):
 	print('Solver: ', fe_solver.solver.name)
 	print("nNodes: ", fe_solver.mesh.num_nodes)
 	print("nElem: ", fe_solver.mesh.num_elems)	
-	#print("Close the plot to continue...")
 	title = f'nNodes: {fe_solver.mesh.num_nodes}, nElem: {fe_solver.mesh.num_elems}'
-	#fe_solver.plot_mesh(title = title, save_path = None)
 	
 	startTime = time.time()
 
@@ -401,6 +398,5 @@ if __name__ == "__main__":
 	
 	print("-" * 50)
 	to_problem = StructuralTOExamples.Mitchell # Choose the TO problem
-	#to_problem = ThermalTOExamples.FourCornersThermal # Choose the TO problem
 
 	run_pareto_topopt(to_problem)

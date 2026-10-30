@@ -59,9 +59,7 @@ def run_topopt_ocm(to_problem):
 	print('Solver: ', fe_solver.solver.name)
 	print("nDof: ", 3*fe_solver.mesh.num_nodes)
 	print("nElem: ", fe_solver.mesh.num_elems)	
-	#print("Close the plot to continue...")
 	title = f'nDOF: {3*fe_solver.mesh.num_nodes}, nElem: {fe_solver.mesh.num_elems}'
-	#fe_solver.plot_mesh(title = title, save_path = None)
 	
 	startTime = time.time()		
 	
@@ -379,6 +377,5 @@ if __name__ == "__main__":
 
 	print("-" * 50)
 	to_problem = StructuralTOExamples.TorquePlate # Choose the TO problem
-	#to_problem = ThermalTOExamples.FourCornersThermal
 
 	run_topopt_ocm(to_problem)

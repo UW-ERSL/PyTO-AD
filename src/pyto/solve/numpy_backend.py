@@ -157,23 +157,15 @@ def solve(A0: spy_sprs.coo_matrix,
     elif solver == Solvers.PCG:
       rtol = kwargs.get('rtol', DEFAULT_TOL) # for iterative solvers
       M = _jacobi_preconditioner(A)
-      #M = _ilu_preconditioner(A) # ILU preconditioner takes too long
       x, _ = spy_linalg.cg(A, b, M = M, rtol = rtol)
 
     elif solver == Solvers.PYAMG:
       # Smoothed Aggregation solver gives the wrong result
-      #ml = pyamg.smoothed_aggregation_solver(A, B=b, smooth='energy')
-      #x = ml.solve(b, tol=kwargs['rtol'])
       rtol = kwargs.get('rtol', DEFAULT_TOL) # for iterative solvers
       x = pyamg.solve(A, b,tol= rtol, verb = False)
 
     elif solver == Solvers.DPCG:
       dsolver = kwargs['dsolver']
-      # print(f"W shape: {dsolver.W.shape}")
-      # print(f"free_dofs type: {type(bc.free_dofs)}")
-      # print(f"free_dofs shape/length: {bc.free_dofs.shape if hasattr(bc.free_dofs, 'shape') else len(bc.free_dofs)}")
-      # print(f"free_dofs range: [{bc.free_dofs.min()}, {bc.free_dofs.max()}]")
-      # print(f"Number of rows in W: {dsolver.W.shape[0]}")
       W = dsolver.W[bc.free_dofs, :]
       rtol = kwargs.get('rtol', DEFAULT_TOL) # for iterative solvers
       M = _jacobi_preconditioner(A)

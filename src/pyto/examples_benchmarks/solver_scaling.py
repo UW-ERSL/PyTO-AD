@@ -49,8 +49,6 @@ import platform
 import threading
 import time
 
-# PROBLEMS = ("EdgeCantilever", "LBracketThickTopLoad_Stress_Vol", "GEGrabCAD")
-# SOLVERS = ("PARDISO", "SPSOLVE", "DPCG", "DPCG_GPU", "PCG")
 PROBLEMS = ("EdgeCantilever",)
 SOLVERS = ("PARDISO", "DPCG", "DPCG_GPU")
 ALL_SOLVERS = ("PARDISO", "SPSOLVE", "DPCG", "DPCG_GPU", "PCG")   # report order; a results folder may hold any of them

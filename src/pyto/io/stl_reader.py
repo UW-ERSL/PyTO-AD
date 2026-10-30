@@ -19,9 +19,7 @@ class STLGeom:
             self.mesh = mesh.Mesh.from_file(file_path, mode=mesh.stl.Mode.ASCII)
 
         self.stl_n_triangles = len(self.mesh.vectors)
-        #self.tri_normals = [self.compute_normal(vertices) for vertices in self.mesh.vectors]
         self.tri_normals = self.compute_normals_vectorized()
-        #self.tri_areas = [self.get_area_of_triangle(i) for i in range(self.stl_n_triangles)]
         self.tri_areas = self.compute_areas_vectorized()
         self.tri_neighbors = self.compute_neighbors()
         self.tri_highlight = [False] * self.stl_n_triangles
@@ -748,9 +746,7 @@ if __name__ == "__main__":
     stl_file = os.path.join(script_dir, '../Models/LBracketThick/LBracketThick.STL')
     stl_file = os.path.join(script_dir, '../Models/Beam/beam.STL')
     stl_file = os.path.join(script_dir, '../Models/LBracket/LBracket.STL')
-    #stl_file = os.path.join(script_dir, '../Models/Inverter/Inverter.STL')
     stl_file = os.path.join(script_dir, '../Models/LBracketThick/LBracketThick.STL')
-    #stl_file = os.path.join(script_dir, '../Models/Comb/Comb.STL')
   
     stl_geom = STLGeom(stl_file)
 

@@ -413,15 +413,12 @@ def combine_results(date_str: str = None):
 
 		# Create and save normalized compliance summary
 		compliance_df = pd.DataFrame(compliance_data)
-		#compliance_df.to_csv(f"{results_dir}/compliance_summary.csv")
 
 		# Create and save normalized time summary
 		time_df = pd.DataFrame(time_data)
-		#time_df.to_csv(f"{results_dir}/time_summary.csv")
 
 		# Create and save #FEAs summary
 		fea_df = pd.DataFrame(fea_data)
-		#fea_df.to_csv(f"{results_dir}/fea_summary.csv")
 		# Create separate plots for compliance, time and FEAs
 		
 		# Plot normalized compliance

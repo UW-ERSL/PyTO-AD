@@ -140,7 +140,6 @@ class DeflationSolver:
 		groupCount = np.zeros(nGroupsTentative, dtype=np.int32)
 		groupCenter = np.zeros((nGroupsTentative, 3))
 		
-		#print("Number of tentative groups:", nGroupsTentative)
 		
 		# Assign nodes to groups using vectorized operations
 
@@ -175,7 +174,6 @@ class DeflationSolver:
 				groupMapping[group] = currentGroupNumber
 				currentGroupNumber = currentGroupNumber+1
 		self.ws_nGroups = currentGroupNumber
-		#print("Number of new groups: ", self.ws_nGroups)
 		if (any(groupMapping == -1)):
 			# Find small groups that need reassignment
 			small_groups = np.where((groupMapping == -1) & (groupCount > 0))[0]
@@ -226,7 +224,6 @@ class DeflationSolver:
 			print('Invalid assignment of nodes to groups. Technical bug.')
 			return False
 
-		#print("Number of deflation groups: ", self.ws_nGroups)
 		return True
 
 	def create_deflation_groups_manual(self, meshData, nGroupsDesired: int):
@@ -274,7 +271,6 @@ class DeflationSolver:
 		# Initialize group data structures
 		nGroupsTentative = nX * nY * nZ
 		
-		#print("Group dimensions:", [nX, nY, nZ])
 		
 		# Make group lengths slightly increase along X
 		# We'll use a linear scaling: length_x = base_length * (1 + alpha * (i / nX))
@@ -330,7 +326,6 @@ class DeflationSolver:
 				groupMapping[group] = currentGroupNumber
 				currentGroupNumber = currentGroupNumber+1
 		self.ws_nGroups = currentGroupNumber
-		#print("Number of new groups: ", self.ws_nGroups)
 		if (any(groupMapping == -1)):
 			# Find small groups that need reassignment
 			small_groups = np.where((groupMapping == -1) & (groupCount > 0))[0]
@@ -455,7 +450,6 @@ class DeflationSolver:
 															 shape=(3*meshData.num_nodes, 6*self.ws_nGroups)
 															 ).tocsr()
 	
-		#print("Finished computing W Matrix")
 		return
 	def plot_deflation_groups(self,mesh: HexMesher):
 		# Create vertices array

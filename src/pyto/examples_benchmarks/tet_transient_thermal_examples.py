@@ -54,10 +54,7 @@ def createThickPlateTransientThermalProblemTet(nDOFDesired: int = 10000, heat_lo
     fixed_dofs = np.array([fixed_nodes]).flatten().astype(int)
     dirichlet_values = 23*np.ones_like(fixed_dofs, dtype = float)
     load_nodes = np.where(tetmesh.node_xyz[:, 0] == np.max(tetmesh.node_xyz[:, 0]) )[0] # x = xMax plane
-    #tri_surface_indices = tetmesh.get_surface_triangles_with_all_nodes_in_node_set(load_nodes)
-    #tri_surface_indices =  tetmesh.get_surface_triangles_on_bounding_box(axis_dir = 0,min_plane = False)
  
-    #force = tetmesh.integrate_over_surface_triangles(heat_load, tri_surface_indices)
     force = np.zeros_like(tetmesh.node_xyz[:, 0])
     force[load_nodes] = heat_load/len(load_nodes)
     bc = bound_cond.BC(force = force,fixed_dofs = fixed_dofs,dirichlet_values = dirichlet_values) 

@@ -106,8 +106,6 @@ class HexMesher:
 				(dx, dy, dz).
 		"""
 		startTime = time.time()
-		#print(f"Mesher: Grid size: {num_elems[0]} x {num_elems[1]} x {num_elems[2]}")
-		#print(f"Mesher: Element size: {elem_size[0]:.2e} x {elem_size[1]:.2e} x {elem_size[2]:.2e}")
 		nelx, nely, nelz = num_elems
 		self.bbox = BoundingBox(x=Extent(0.0, nelx*elem_size[0]),
 														y=Extent(0.0, nely*elem_size[1]),
@@ -191,8 +189,6 @@ class HexMesher:
 		volume_error = np.abs(voxel_volume - box_volume) / box_volume * 100
 		self.volume_error = volume_error
 		self.meshing_time = endTime - startTime
-		#print(f"Time taken to create mesh: {endTime - startTime:.2f} seconds")
-		#print(f"Meshing Volume Error: {volume_error:.2f}%")
 	
 	def translate(self, dx: float, dy: float, dz: float):
 		"""Translate mesh by specified amounts.
@@ -255,8 +251,6 @@ class HexMesher:
 		self.grid = [nx, ny, nz]
 		self.elem_size= [Lx/nx, Ly/ny, Lz/nz]
 		
-		#print(f"Mesher: Grid size: {nx} x {ny} x {nz}")
-		#print(f"Mesher: Element size: {self.elem_size[0]:.2e} x {self.elem_size[1]:.2e} x {self.elem_size[2]:.2e}")	
 		# Voxels near the boundary are being removed. So scale the stl geometry slightly
 		scale = 1.001
 		# Scale the stl  about its center
@@ -271,8 +265,6 @@ class HexMesher:
 		#extract the data
 		self.num_elems = self.voxels.n_cells
 		self.num_nodes = self.voxels.n_points 
-		#print(f"Mesher: #Elements: {self.num_elems}")
-		#print(f"Mesher: #Nodes: {self.num_nodes}")
 		self.origin = [self.voxels.bounds[0], self.voxels.bounds[2], self.voxels.bounds[4]]
 
 		self.node_indices = np.zeros((self.num_nodes, 4), dtype = np.int32)
@@ -312,8 +304,6 @@ class HexMesher:
 		self.meshing_time = endTime - startTime
 		self.volume_error = volume_error
 
-		#print(f"Time taken to create mesh: {endTime - startTime:.2f} seconds")
-		#print(f"Meshing Volume Error: {volume_error:.2f}%")
 
 	def _create_consistent_neighbors(self):
 		"""
@@ -402,7 +392,6 @@ class HexMesher:
 							 f"a closed solid (open or self-intersecting surface); repair it and retry.")
 
 	def createMeshFromSTLFile(self, stlFileName: str,nElemsDesired: int):
-		#print("Creating mesh from STL file...")
 		startTime = time.time()
 		self.stlGeom = STLGeom(stlFileName) # stlGeom functionality is sometimes needed
 		self.stlMesh = pv.read(stlFileName)
@@ -412,7 +401,6 @@ class HexMesher:
 
 		# Get the number of components
 		num_components = components["RegionId"].max() + 1
-		#print(f"Number of connected components: {num_components}")
 		self.num_components = num_components
 		if (num_components == 1):
 			self.createMeshFromSTLFileSingleComponent(stlFileName, nElemsDesired)
@@ -436,8 +424,6 @@ class HexMesher:
 		nz = max(round(alpha*Lz), self.minVoxelsPerAxis)
 		self.grid = [nx, ny, nz]
 		self.elem_size= [Lx/nx, Ly/ny, Lz/nz]
-		#print(f"Mesher: Grid size: {nx} x {ny} x {nz}")
-		#print(f"Mesher: Element size: {self.elem_size[0]:.2e} x {self.elem_size[1]:.2e} x {self.elem_size[2]:.2e}")
 
 
 		# Open edges used to abort here with a print and no mesh, and callers (e.g. the GUI) then failed later
@@ -460,7 +446,6 @@ class HexMesher:
 		for i in range(num_components):
 			# Extract individual component
 			component = components.threshold([i, i], scalars="RegionId")
-			#component_polydata = pv.PolyData(component.points, component.cells) #can use either this or the next line
 			component_polydata = component.extract_surface()
 
             # use select_enclosed_points to find cells inside the component
@@ -470,7 +455,6 @@ class HexMesher:
 				print(f"Surface is not closed")
 				selection = centers_polydata.select_enclosed_points(component_polydata, tolerance=0.0, check_surface=False)
             
-			#selection.plot(show_edges=True)
             # Get the mask of points that are inside the component
 			if 'SelectedPoints' in selection.point_data:
 				mask = selection.point_data['SelectedPoints'].astype(bool)
@@ -482,7 +466,6 @@ class HexMesher:
 			# Only assign if not already assigned (priority to lower component IDs)
 			empty_cells = component_ids == 0
 			component_ids[np.logical_and(mask, empty_cells)] = i + 1
-			#print(f"  Added {np.sum(np.logical_and(mask, empty_cells))} cells for component {i+1} using select_enclosed_points")
 
 		# Add component IDs to the voxel mesh
 		voxel_mesh.cell_data["component_id"] = component_ids
@@ -584,10 +567,6 @@ class HexMesher:
 		volume_error = np.abs(voxel_volume - stlVolume) / stlVolume * 100
 		self.createElementToNodeFieldMapping()
 		endTime = time.time()
-		#print(f"Time taken to create mesh: {endTime - startTime:.2f} seconds")
-		#print(f"STL Volume: {stlVolume:.2e}")
-		#print(f"Voxelized Mesh Volume: {voxel_volume:.2e}")
-		#print(f"Meshing Volume Error: {volume_error:.2f}%")
 		self.volume_error = volume_error
 		self.meshing_time = endTime - startTime
 
@@ -1314,7 +1293,6 @@ class HexMesher:
  
         # Create rho based on threshold
 		rho = np.zeros_like(phi_expr)
-        # threshold = np.max(phi_expr)* radius # use radius or scaling factor here if desired
 		rho[phi_expr > radius] = 1.0
  
 		return rho
@@ -1542,9 +1520,6 @@ if __name__ == "__main__":
     mesh = HexMesher()
     script_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     stlFileName = os.path.join(script_dir, '../Models/LBracket/LBracket.STL')
-    #stlFileName = os.path.join(script_dir, '../Models/Overhang/Overhang.STL')
-    #stlFileName = os.path.join(script_dir, '../Models/Inverter/Inverter.STL')
-    #stlFileName = os.path.join(script_dir, '../Models/BliskModel/BliskSectionWithBlade.STL')
     mesh.createMeshFromSTLFile(stlFileName, nElemsDesired=10000)
     mesh.plot()
     

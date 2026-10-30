@@ -483,11 +483,9 @@ def getStructuralTOProblem(to_problem: StructuralTOExamples,nDOFDesired = None, 
     # Here we add additional parameters specific to the optimization problem
     if (to_params.KeepFixedElems):
         to_params.ElemsToKeep = find_elements_with_fixedDOF(mesh, bc,nDOFPerNode=3)
-        #print("Number of fixed elements", to_params.ElemsToKeep.shape)
 
     if to_problem == StructuralTOExamples.KnuckleAssembly:
          to_params.ElemsToKeep = np.where(mesh.elemComponentId == 2)[0]
-         #print("Elems to keep", to_params.ElemsToKeep.shape)
     if to_problem == StructuralTOExamples.Inverter:
         node_pts = mesh.node_xyz
         xMin = np.min(node_pts[:,0]) 
@@ -505,6 +503,5 @@ def getStructuralTOProblem(to_problem: StructuralTOExamples,nDOFDesired = None, 
 
         g[dof_output] = 1
 
-        #to_params.ElemsToKeep, _ = mesh.get_element_containing_point(pt2)
         to_params.Objective = (TO_QOI.GVECTOR, g)
     return mesh, mat_prop, bc, elem_body_force, to_params

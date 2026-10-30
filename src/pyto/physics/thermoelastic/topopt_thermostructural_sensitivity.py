@@ -133,7 +133,6 @@ class ThermoElasticSensitivity:
             term2[e] = 2* p * x[e]**(p - 1) * self.E0 * self.alpha * d_e.T @ self.H @ T_diff
 
             # Term 3: Adjoint thermal contribution
-            #term3[e] = q * x[e]**(q - 1) * lambda_T_e.T @ self.kt_bar_thermal @ T_e
             term3[e]  = q * x[e]**(q - 1)  * lambda_T_e.T @ self.kt_bar_thermal @ T_e
 
             dJdx[e] = term1[e] + term2[e] + term3[e]

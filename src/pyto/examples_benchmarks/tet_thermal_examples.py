@@ -73,7 +73,6 @@ def createThickPlateThermalProblemTet(nDOFDesired: int = 10000, heat_load = 1000
     dirichlet_values =23*np.ones_like(fixed_dofs, dtype = float)
     load_nodes = np.where(tetmesh.node_xyz[:, 0] == np.max(tetmesh.node_xyz[:, 0]) )[0] # x = xMax plane
     tri_surface_indices = tetmesh.get_surface_triangles_with_all_nodes_in_node_set(load_nodes)
-    #tri_surface_indices =  tetmesh.get_surface_triangles_on_bounding_box(axis_dir = 0,min_plane = False)
  
     force = tetmesh.integrate_over_surface_triangles(heat_load, tri_surface_indices)
    
@@ -126,8 +125,6 @@ def createAnnularPlateThermalProblemTet(nDOFDesired: int = 10000, heat_load = 10
     load_nodes = tetmesh.get_nodes_within_annular_region(centerPt,axis,outerRadius-tetmesh.elem_size*0.1,
                                                     outerRadius+tetmesh.elem_size*0.1)  
     tri_surface_indices = tetmesh.get_surface_triangles_with_all_nodes_in_node_set(load_nodes)
-    # tri_surface_indices =  tetmesh.get_surface_triangles_within_annular_region(centerPt,axis,outerRadius-tetmesh.elem_size*0.1,
-    #                                                 outerRadius+tetmesh.elem_size*0.1)
    
     force = tetmesh.integrate_over_surface_triangles(heat_load, tri_surface_indices)
     bc = bound_cond.BC(force = force,fixed_dofs = fixed_dofs,dirichlet_values = dirichlet_values) 
@@ -164,7 +161,6 @@ def createLBracketThermalProblemTet(nDOFDesired = 10000, heat_load = 10):
     tetmesh = TetMesher()
     nElemsDesired = 3*nDOFDesired # estimate
     tetmesh.createTetMeshFromSTLFile(stl_file, nElemsDesired)
-    #tetmesh.plot()
 
     yMax = np.max(tetmesh.node_xyz[:, 1])
     fixed_nodes = np.where(tetmesh.node_xyz[:, 1] == yMax )[0] 

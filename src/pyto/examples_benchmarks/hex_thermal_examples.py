@@ -486,7 +486,6 @@ def createMoranBenchMark(nDOFDesired: int = 10000,T0 = 23):
 	# apply Dirichelt on xMax nodes
 	fixed_nodes = np.union1d(x0_nodes, np.union1d(xmax_nodes, np.union1d(y0_nodes, np.union1d(ymax_nodes, zmax_nodes))))
 	# don't apply Dirichelt on xMax nodes
-	#fixed_nodes = np.union1d(x0_nodes,  np.union1d(y0_nodes,np.union1d(ymax_nodes, zmax_nodes)))
 	   
 	fixed_dofs = np.array([fixed_nodes]).flatten().astype(int)
 	dirichlet_values = T0*np.ones_like(fixed_dofs, dtype = float)

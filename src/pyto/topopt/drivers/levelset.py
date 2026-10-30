@@ -96,7 +96,6 @@ def run_topopt_levelset(to_problem):
 	print("nElem: ", fe_solver.mesh.num_elems)	
 	
 	title = f'nDOF: {nDof}, nElem: {fe_solver.mesh.num_elems}'
-	#plots.plotMesh(mesh, bc,title = title)
 
 	startTime = time.time()
 	print("OptimizationMethod: Level Set")
@@ -290,7 +289,6 @@ def topopt_levelset(feaMode,
     material_model = MaterialModel.SIMP  # Not really used since rho is 0/1
     mesh = fe_solver.mesh
 
-    #fe_solver.plot_mesh(title="Initial Design", save_path=None) 
     objectiveType = to_params.Objective[0]
     if objectiveType != TO_QOI.COMPLIANCE:
         raise ValueError(f"Unsupported objective type: {objectiveType}"
@@ -408,7 +406,6 @@ def topopt_levelset(feaMode,
 
         # Smooth the sensitivities 
         shapeSens_smooth = (H @ shapeSens) / Hs
-        #fe_solver.plot_elem_field(shapeSens_smooth, title=f"Shape Sensitivity - Iter {iteration}", save_path=None)
         # Design update via evolution 
         lsf = evolveUpWind(
                 mesh=mesh,
@@ -466,6 +463,5 @@ if __name__ == "__main__":
 	
 	print("-" * 50)
 	to_problem = StructuralTOExamples.Mitchell # Choose the TO problem
-	#to_problem = ThermalTOExamples.FourCornersThermal # Choose the TO problem
      
 	run_topopt_levelset(to_problem)
