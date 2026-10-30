@@ -277,9 +277,11 @@ def test_topology_every_iteration_option(window_parent):
         assert len(updates) == len(J) - 1 and all(n > 0 for n, _ in updates)   # one per iteration (not the final eval)
         assert [it for _, it in updates] == list(range(len(updates)))
         # the main view shows the last drawn design: a mesh with cell data 'density', and the iteration label
-        meshes = [a.GetMapper().GetInput() for a in parent.plotter.actors.values()
-                  if hasattr(a, "GetMapper") and a.GetMapper() is not None and a.GetMapper().GetInput() is not None]
-        assert any(m.GetCellData().HasArray("density") and m.GetNumberOfCells() == updates[-1][0] for m in meshes)
+        # (the mapper's pyvista dataset: from pyvista 0.49 the VTK mapper reads it through a pipeline, and
+        # GetMapper().GetInput() is an empty grid)
+        meshes = [a.mapper.dataset for a in parent.plotter.actors.values()
+                  if getattr(getattr(a, "mapper", None), "dataset", None) is not None]
+        assert any("density" in m.cell_data and m.n_cells == updates[-1][0] for m in meshes)
         assert any(type(a).__name__.endswith(("TextActor", "CornerAnnotation", "Text"))
                    for a in parent.plotter.actors.values())
     finally:

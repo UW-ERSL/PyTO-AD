@@ -5,24 +5,29 @@ from typing import Optional
 import numpy as np
 import os
 import pyvista as pv # pip install pyvista
-import warnings
 
 
 def _voxelize(stl, elem_size):
 	"""Voxel mesh (hexahedra) of a closed surface on a grid of spacing elem_size starting at its lower bounds.
 
-	pv.voxelize (deprecated in pyvista 0.46) is used while it is available: the tested meshes and every published
-	result come from it. Newer pyvista versions only have DataSetFilters.voxelize, which keeps the voxels whose
-	centre is inside the surface (pv.voxelize keeps those with any corner inside), so it gives somewhat fewer
-	elements on the same grid. Set PYTO_VOXELIZE=new to use it with any version."""
-	if os.environ.get("PYTO_VOXELIZE", "").lower() != "new" and hasattr(pv, "voxelize"):
-		try:
-			with warnings.catch_warnings():
-				warnings.filterwarnings("ignore", message=".*voxelize.*deprecated")
-				warnings.filterwarnings("ignore", category=DeprecationWarning)
-				return pv.voxelize(stl, density=elem_size, check_surface=False)
-		except Exception:                              # removed, or deprecation turned into an error
-			pass
+	The tested meshes and every published result come from pv.voxelize, deprecated in pyvista 0.46 and an error
+	from 0.49 on. Its algorithm (pyvista's _voxelize_legacy) is reproduced here with public pyvista calls, so the
+	meshes are the same with any pyvista version: grid points from the lower bounds in steps of elem_size (the upper
+	bound excluded), and every cell with at least one corner inside the surface. DataSetFilters.voxelize, its
+	replacement, keeps only the cells whose centre is inside, so it gives somewhat fewer elements on the same grid;
+	set PYTO_VOXELIZE=new to use it."""
+	if os.environ.get("PYTO_VOXELIZE", "").lower() != "new":
+		surface = stl if stl.is_all_triangles else stl.triangulate()     # stl: PolyData read from the STL file
+		b = stl.bounds
+		h = np.broadcast_to(np.asarray(elem_size, float), (3,))
+		axes = [np.arange(b[2 * i], b[2 * i + 1], h[i]) for i in range(3)]
+		grid = pv.UnstructuredGrid(pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij")))
+		if hasattr(grid, "select_interior_points"):     # pyvista >= 0.47; the same vtkSelectEnclosedPoints test
+			inside = grid.select_interior_points(surface, method="cell_locator", check_surface=False,
+			                                     locator_tolerance=0.0).point_data["selected_points"]
+		else:
+			inside = grid.select_enclosed_points(surface, tolerance=0.0, check_surface=False).point_data["SelectedPoints"]
+		return grid.extract_points(np.asarray(inside).view(np.bool_))
 	b = np.asarray(stl.bounds)
 	h = np.asarray(elem_size, float)
 	n = np.maximum(np.round((b[1::2] - b[0::2]) / h).astype(int), 1)

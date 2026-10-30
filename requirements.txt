@@ -19,7 +19,7 @@ numpy-stl                                # STL reading
 trimesh                                  # STL recovery (boolean operations)
 manifold3d                               # boolean engine used by trimesh
 tetgen                                   # tetrahedral meshing
-pyvista>=0.45                            # tested with 0.46.3 (an earlier <0.46 pin, commit 95f7006, had no reason given)
+pyvista                                  # tested with 0.46.3 and 0.49.2 (meshing ports pv.voxelize, an error from 0.49)
 vtk
 PyQt5                                    # GUI
 pyvistaqt                                # GUI 3D view
