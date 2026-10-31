@@ -15,6 +15,7 @@ pypardiso; sys_platform != "darwin"      # direct sparse solver (Intel MKL); not
 pyamg                                    # algebraic multigrid (iterative solvers)
 numba
 mmapy                                    # MMA optimizer
+threadpoolctl                            # OpenBLAS on one thread (see src/pyto/__init__.py)
 numpy-stl                                # STL reading
 trimesh                                  # STL recovery (boolean operations)
 manifold3d                               # boolean engine used by trimesh

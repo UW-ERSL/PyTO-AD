@@ -159,8 +159,9 @@ class TorchDensityFilter:
         return _CsrMatmul.apply(x, self.H, self.HT) / self.Hs
 
     def transpose(self, g):
-        """H^T (g / Hs) for each row of g, shape (k, n): the chain rule through __call__ by hand."""
-        return (self.HT @ (g / self.Hs).T).T
+        """H^T (g / Hs) for each row of g, shape (k, n): the chain rule through __call__ by hand. Contiguous: MMA's
+        subproblem is ~40 % slower on the transposed (strided) view."""
+        return (self.HT @ (g / self.Hs).T).T.contiguous()
 
 
 BINARIZATION_MAX_LOSS = 1.0   # reject a 0/1 design more than (1 + this) times worse than the continuous one

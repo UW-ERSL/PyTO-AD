@@ -105,39 +105,25 @@ class ThermoElasticSensitivity:
         dJdx : ndarray (num_elems,)
             Compliance sensitivity with respect to design variables
         """
-        nelem = self.thermalMesh.num_elems
-        dJdx = np.zeros(nelem)
-        term1 = np.zeros(nelem)
-        term2 = np.zeros(nelem) 
-        term3 = np.zeros(nelem)
-        
+        d, T, x = np.asarray(d, dtype=float), np.asarray(T, dtype=float), np.asarray(x, dtype=float)
         # Step 1: Solve thermal adjoint equation
         # K_T^T * lambda_T = -sum_e (xi_e^p * E0 * alpha * H^T * d_e)
         lambda_T = self.solve_thermal_adjoint(d, x, p, solver, verbose)
-        
-        print(np.max(np.abs(self.kt_bar_thermal)), np.max(np.abs(lambda_T)))
-        # Step 2: Compute element-wise sensitivities
-        for e in range(nelem):
-            # Get element DOFs
-            edof_s = self.structuralMesh.edofMatStructural[e, :]
-            edof_t = self.thermalMesh.edofMatThermal[e, :]
-            d_e = d[edof_s]  # Total displacement
-            T_e = T[edof_t]
-            lambda_T_e = lambda_T[edof_t]
-            
-            # Term 1: Direct structural stiffness contribution 
-            term1[e] = - p * x[e]**(p - 1) * d_e.T @ self.ke_bar_structural @ d_e
-            
-            # Term 2: Direct thermal force contribution
-            T_diff = T_e - self.T_ref
-            term2[e] = 2* p * x[e]**(p - 1) * self.E0 * self.alpha * d_e.T @ self.H @ T_diff
 
-            # Term 3: Adjoint thermal contribution
-            term3[e]  = q * x[e]**(q - 1)  * lambda_T_e.T @ self.kt_bar_thermal @ T_e
+        # Step 2: element-wise sensitivities, all elements at once
+        d_e = d[self.structuralMesh.edofMatStructural]            # (nelem, 24) total displacement
+        edof_t = self.thermalMesh.edofMatThermal
+        T_e, lambda_T_e = T[edof_t], lambda_T[edof_t]              # (nelem, 8)
+        # Term 1: Direct structural stiffness contribution
+        term1 = -p * x ** (p - 1) * np.einsum('ei,ij,ej->e', d_e, self.ke_bar_structural, d_e)
+        # Term 2: Direct thermal force contribution
+        term2 = 2 * p * x ** (p - 1) * self.E0 * self.alpha * np.einsum('ei,ij,ej->e', d_e, self.H, T_e - self.T_ref)
+        # Term 3: Adjoint thermal contribution
+        term3 = q * x ** (q - 1) * np.einsum('ei,ij,ej->e', lambda_T_e, self.kt_bar_thermal, T_e)
+        dJdx = term1 + term2 + term3
 
-            dJdx[e] = term1[e] + term2[e] + term3[e]
-
-        print(f"Max sensitivity terms: Term1={np.max(np.abs(term1)):.4e}, Term2={np.max(np.abs(term2)):.4e}, Term3={np.max(np.abs(term3)):.4e}")
+        if verbose:
+            print(f"Max sensitivity terms: Term1={np.max(np.abs(term1)):.4e}, Term2={np.max(np.abs(term2)):.4e}, Term3={np.max(np.abs(term3)):.4e}")
         return dJdx
     
     def solve_thermal_adjoint(self,
@@ -171,27 +157,18 @@ class ThermoElasticSensitivity:
         lambda_T : ndarray (num_nodes,)
             Thermal adjoint variable
         """
-        nelem = self.thermalMesh.num_elems
-        num_thermal_dofs = self.thermalMesh.num_nodes
-        
         # Assemble RHS: -sum_e (xi_e^p * E0 * alpha * H^T * d_e)
-        rhs = np.zeros(num_thermal_dofs)
-        for e in range(nelem):
-            edof_s = self.structuralMesh.edofMatStructural[e, :]
-            edof_t = self.thermalMesh.edofMatThermal[e, :]
-            d_e = d[edof_s]
-            # Contribution from this element
-            rhs_e = -2*x[e]**p * self.E0 * self.alpha * self.H.T @ d_e
-            
-            # Assemble into global RHS
-            rhs[edof_t] += rhs_e
-        
-        
-        # Get thermal stiffness matrix from thermal FEA
-        # We need to assemble it with current design variables
+        d, x = np.asarray(d, dtype=float), np.asarray(x, dtype=float)
+        edof_t = self.thermalMesh.edofMatThermal
+        rhs_e = -2 * (x ** p)[:, None] * self.E0 * self.alpha * (d[self.structuralMesh.edofMatStructural] @ self.H)
+        rhs = np.bincount(edof_t.ravel(), weights=rhs_e.ravel(), minlength=self.thermalMesh.num_nodes)
+
+        # K_T is the thermal matrix of the forward solve: reuse its factors (no new assembly or factorization)
+        if getattr(self.thermal_fea, "_last_solve", {}).get("factorization") is not None:
+            return self.thermal_fea.adjoint_solve(rhs)
         K_T = self.assemble_thermal_stiffness(x)
         bcAdjoint = bound_cond.BC(force = 0*self.thermal_fea.bc.force,fixed_dofs = self.thermal_fea.bc.fixed_dofs,
-                                  dirichlet_values = 0.0*self.thermal_fea.bc.dirichlet_values) 
+                                  dirichlet_values = 0.0*self.thermal_fea.bc.dirichlet_values)
         # Solve adjoint system
         lambda_T = linear_solvers.solve(
             K_T,
@@ -200,8 +177,7 @@ class ThermoElasticSensitivity:
             bcAdjoint,
             **self.thermal_fea.kwargs
         )
-        
-        
+
         return lambda_T
     
     def assemble_structural_stiffness(self, x, material_model=MaterialModel.SIMP):
