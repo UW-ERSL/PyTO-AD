@@ -13,11 +13,11 @@ a black x marks a run that failed, with its reason. Time and memory against prob
 slope (points >= 100k dofs) in the legend. SPSOLVE and PCG are not plotted.
 
 Data (all under Results/; old_results_before_Oct30/ holds the runs from before the 2026-10-30 performance fixes):
-  SolverScaling_2026-10-31/                10-iteration scaling study, EdgeCantilever 29k-1.06M dofs, AD and analytical
-  GradientComparison_2026-10-30_instr/     AD vs analytical per iteration with phase timers, 1 repeat (MMA)
-  GradientComparison_2026-10-30_plain_s1/s2/  time per iteration, 2 sessions x 3 repeats (MMA)
-  GradientComparison_2026-10-30_memory/    peak memory over 10 MMA iterations
-  Results_2026-10-31/                      benchmark sweep (MMA, AD)
+  SolverScaling_2026-10-31b/               10-iteration scaling study, EdgeCantilever 29k-1.06M dofs, AD and analytical
+  GradientComparison_2026-10-31_instr/     AD vs analytical per iteration with phase timers, 1 repeat (MMA)
+  GradientComparison_2026-10-31_plain_s1/s2/  time per iteration, 2 sessions x 3 repeats (MMA)
+  GradientComparison_2026-10-31_memory/    peak memory over 10 MMA iterations
+  Results_<date>/                          benchmark sweep (MMA, AD), the newest one
   old_results_before_Oct30/SolverScaling_full_2026-10-17(b)/  full optimizations (AD): 85k check, 540k, 1.06M
   old_results_before_Oct30/GradientFD/     gradient vs finite-difference step
   ../docs/paper/data/benchmark_problems.csv           objective types of the sweep problems
@@ -43,22 +43,23 @@ RESULTS = "Results"
 OUT = os.path.join(RESULTS, "PaperFigures")
 OLD = os.path.join(RESULTS, "old_results_before_Oct30")   # results recorded before the 2026-10-30 performance fixes
 # 10-iteration scaling study (EdgeCantilever 29k-1.06M dofs, AD and analytical) after the performance fixes
-SCALING = os.path.join(RESULTS, "SolverScaling_2026-10-31")
+SCALING = os.path.join(RESULTS, "SolverScaling_2026-10-31b")
 # full optimizations, not rerun after the performance fixes
 FULL = [os.path.join(OLD, "SolverScaling_full_2026-10-17"), os.path.join(OLD, "SolverScaling_full_2026-10-17b")]
 GRADCOMP = os.path.join(OLD, "Old", "GRADIENT_COMPARISON_2026-10-15.csv")   # totals only; fallback for OC
 # per-iteration comparison with phase timers, 1 repeat
-GRADCOMP_NEW = os.path.join(RESULTS, "GradientComparison_2026-10-30_instr")
+GRADCOMP_NEW = os.path.join(RESULTS, "GradientComparison_2026-10-31_instr")
 # timing: two uninstrumented sessions (--plain, 3 repeats each); the time-per-iteration figure pools their per-run
 # medians (6 per problem and gradient method)
-GRADCOMP_TIME = [os.path.join(RESULTS, "GradientComparison_2026-10-30_plain_s1"),
-                 os.path.join(RESULTS, "GradientComparison_2026-10-30_plain_s2")]
+GRADCOMP_TIME = [os.path.join(RESULTS, "GradientComparison_2026-10-31_plain_s1"),
+                 os.path.join(RESULTS, "GradientComparison_2026-10-31_plain_s2")]
 # memory of the same pairs over 10 MMA iterations (1 repeat); OC is no longer part of PyTO-AD
-GRADCOMP_MEMORY = {"MMA": os.path.join(RESULTS, "GradientComparison_2026-10-30_memory"),
+GRADCOMP_MEMORY = {"MMA": os.path.join(RESULTS, "GradientComparison_2026-10-31_memory"),
                    "OC": os.path.join(OLD, "GradientComparison_2026-10-22_memory_oc")}
 MEMORY_FIELDS = ("peak_rss_ad_gb", "peak_rss_an_gb", "ad_graph_gb")
 NEW_MIN_PROBLEMS = 20         # use the new comparison for a method once it has at least this many finished pairs
-SWEEP = os.path.join(RESULTS, "Results_2026-10-31")
+# benchmark sweep: the newest Results/Results_<date>/ (the sweep names its folder after the day it starts)
+SWEEP = (sorted(glob.glob(os.path.join(RESULTS, "Results_20*"))) or [os.path.join(RESULTS, "Results_missing")])[-1]
 PROBLEM_TABLE = os.path.join("docs", "paper", "data", "benchmark_problems.csv")
 FD_CHECK = os.path.join(OLD, "GradientFD", "fd_vs_step.csv")              # gradient_fd_check.py, not rerun
 PROBLEM = "EdgeCantilever"
