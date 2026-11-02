@@ -54,6 +54,13 @@ def test_points_outside_a_non_box_domain_are_material():
     vtu, grid = _plate_with_hole(outside=corner)
     part = _recover(vtu, grid)
     assert part.is_watertight and len(part.split(only_watertight=False)) == 1
+    # the void field itself: 0 (material) at grid points in the missing corner, so the void surface stays inside
+    # the domain (PyVista's sample() returns 0 there, not NaN, which once made them void)
+    from pyto.io.topopt_stl_recovery import _void_field
+    field, origin, h = _void_field(vtu)
+    xs, ys = (origin[k] + h[k] * np.arange(field.shape[k]) for k in range(2))
+    in_corner = (xs[:, None] > 0.125) & (ys[None, :] > 0.065)
+    assert in_corner.any() and np.all(field[in_corner, :] < 1e-9)
 
 
 def test_unknown_smoothing_method_is_rejected():

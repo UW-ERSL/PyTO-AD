@@ -105,10 +105,11 @@ def _void_field(vtu):
         # This maps values from the mesh to the grid points
         grid = grid.sample(vtu)
         
-        grid_density = grid.point_data["density"]
+        grid_density = np.array(grid.point_data["density"], dtype=float)
         # Points outside the mesh (holes and cut-outs of a non-box design domain) count as material, like the padding
-        # below: as void they put a void surface on the domain's own boundary, and subtracting it from the domain STL
-        # cut slivers off the part and split it into several bodies.
+        # below, so the void surface stays inside the domain. sample() gives them 0 (void), not NaN, so they are found
+        # by its vtkValidPointMask; as void, the void surface wrapped the whole grid box.
+        grid_density[np.asarray(grid.point_data["vtkValidPointMask"]) == 0] = 1.0
         grid_density = np.nan_to_num(grid_density, nan=1.0)
         
         # Reshape

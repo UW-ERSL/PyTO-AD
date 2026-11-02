@@ -20,11 +20,11 @@ Voxel results have staircase surfaces. PyTO's STL recovery produces a smooth par
    - `"gaussian"`: a Gaussian filter of width `sigma` element sizes (default 0.5). Deterministic and nearly instant. Wider than about 0.5 erodes thin members.
 
    Comparison on two designs (the quick-start compliance design, 26,273 elements, and a GUI design of ThreeHoleBracketThick, 62,849 elements), made with `docs/paper/analysis/compare_smoothing.py`:
-   - On the GUI design, the CNN and a Gaussian filter of width 0.5 give parts of the same volume, 0.930-0.933 times that of the voxel design (elements with density 0.5 or more), and the same overlap with it: an intersection over union (IoU) of 0.90 at the element centers.
-   - The CNN fit is not seeded. Over three seeds, the volume varies by at most 0.24 % of the voxel volume, and the parts of different seeds overlap with an IoU of at least 0.99.
-   - The Gaussian filter is deterministic and more than 200 times faster (0.1 s against 21-40 s for the CNN). At width 0.5, its void surface on the quick-start design was not closed, so the Boolean step failed. At width 1.0 it erodes the parts: IoU 0.87-0.89, against 0.90-0.92 for the CNN.
-   - Both give similarly smooth surfaces: a mean angle of 14.4-15.3 degrees between adjacent triangle normals.
-   - A closed surface is not always meshable: TetGen could not mesh the CNN part of one seed of the GUI design. The Gaussian part of width 0.5 was meshed and gives a corrected tetrahedral-to-hexahedral compliance ratio of 0.965, close to the 0.971 of the CNN part.
+   - On the GUI design, the CNN and a Gaussian filter of width 0.5 give parts of about the same volume, 0.925-0.933 times that of the voxel design (elements with density 0.5 or more), and the same overlap with it: an intersection over union (IoU) of 0.90 at the element centers.
+   - The CNN fit is not seeded. Over three seeds, the volume varies by at most 0.62 % of the voxel volume, and the parts of different seeds overlap with an IoU of at least 0.986.
+   - The Gaussian filter is deterministic and about 40-50 times faster (0.04-0.08 s against 1.7-3.9 s for the CNN, which runs on the GPU when one is available). At width 0.5, its void surface on the quick-start design was not closed, so the Boolean step failed. At width 1.0 it erodes the parts: IoU 0.88-0.89, against 0.90-0.92 for the CNN.
+   - Both give similarly smooth surfaces: a mean angle of 14.0-15.3 degrees between adjacent triangle normals.
+   - A closed surface is not always meshable: TetGen could not mesh the CNN part of one seed of the GUI design. The Gaussian part of width 0.5 was meshed and gives a corrected tetrahedral-to-hexahedral compliance ratio of 0.972, close to the 0.974 of the GUI's own CNN part (re-analysis table).
 2. That void surface is **subtracted** from the original design-domain STL (a boolean operation with `trimesh` and `manifold3d`). Faces that were never optimized, like mounting faces, keep their exact CAD shape.
 
 ```python

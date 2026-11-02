@@ -71,16 +71,17 @@ class TetMesher:
         else:
             bgmesh = None
         
+        # tetrahedralize returns (nodes, elements) in tetgen < 0.8 and also attributes and face markers in >= 0.8
         if (mergeFacets):
             if (bgmesh is None):
-                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}Q")
+                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}Q")[:2]
             else:
-                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}mQ",bgmesh = bgmesh)
+                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}mQ",bgmesh = bgmesh)[:2]
         else:
             if (bgmesh is None):
-                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}QM")
+                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}QM")[:2]
             else:
-                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}mQM",bgmesh = bgmesh)
+                nodes, elements = tet.tetrahedralize(switches=f"pq1.5a{max_tet_volume}mQM",bgmesh = bgmesh)[:2]
         self.node_xyz = nodes
         self.origin = np.min(self.node_xyz, axis=0)
         self.elems = elements
