@@ -7,7 +7,7 @@ scale, (d) voxel design (element centres), (e) recovered part, the tetrahedral s
 recovered part, where the mesh is refined to ~0.01 mm; those spikes measure the mesh, not the part. The scale stops at
 4 MPa; the colour bar's arrow marks higher values.
 
-Run from docs/paper/fig_gen:  python fig17_casestudy.py  ->  ../figures/generated/fig17_casestudy.pdf
+Run from the repository root:  python docs/paper/fig_gen/fig17_casestudy.py  ->  docs/paper/figures/generated/fig17_casestudy.pdf
 """
 import os
 

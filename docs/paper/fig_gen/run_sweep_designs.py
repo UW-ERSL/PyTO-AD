@@ -6,7 +6,7 @@ side. These four 3D problems are rerun exactly as the sweep runs them (build_ben
 problem's own settings, 0/1 binarization), and each final design is saved to _cache/sweep_<problem>.npz with the run's
 objective, volume fraction, FE solves and time. fig_sweep_galleries.py draws them from the view of the README GIFs.
 
-Run from docs/paper/fig_gen:  python run_sweep_designs.py [problem ...]     (about 20 min for all four)
+Run from the repository root:  python docs/paper/fig_gen/run_sweep_designs.py [problem ...]     (about 20 min for all four)
 """
 import contextlib
 import io

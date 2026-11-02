@@ -89,7 +89,7 @@ PYTHONPATH=src python tests/test_gradient_cost.py --ndof 25000 --repeat 10 --sol
 Results for this repository are summarized in [Validation](../reference/validation.md).
 
 ## Comparing the two on the benchmarks
-`pyto.examples_benchmarks.gradient_comparison` optimizes every sweep problem that has analytical sensitivities twice, once with each gradient method, with MMA.
+`pyto.examples_benchmarks.gradient_comparison` ([source on GitHub](https://github.com/UW-ERSL/PyTO-AD/blob/main/src/pyto/examples_benchmarks/gradient_comparison.py)) optimizes every sweep problem that has analytical sensitivities twice, once with each gradient method, with MMA.
 - **Same optimization as the sweep:** the same problem, mesh, solver, iteration limit and binarization (`build_benchmark` and the same driver call). Only `to_params.Gradient` differs, so both runs take the same path. Every pair is checked: same number of FE solves, final objectives within 1e-6.
 - **Measured per iteration:** each iteration is split into
   - FE solve (assembly + linear solve);

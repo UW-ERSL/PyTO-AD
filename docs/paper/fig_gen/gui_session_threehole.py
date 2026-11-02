@@ -16,7 +16,7 @@ Output: Results/GUISession_ThreeHole/
   session.json            iterations, objective history, captured iterations
 
 Run (opens the GUI on the screen for a few minutes):
-    cd docs/paper/fig_gen && QT_SCALE_FACTOR=2 python gui_session_threehole.py [--setup-only | --keep-recovered]
+    QT_SCALE_FACTOR=2 python docs/paper/fig_gen/gui_session_threehole.py [--setup-only | --keep-recovered]
 --keep-recovered re-records the GUI captures only (e.g. after a GUI change): the session's recovered STL, project,
 density and logs are kept (the CNN smoothing is random, so a new recovery would change the verified part), the .vtu
 the GUI re-exports is restored, and the logs go to session_rerecord_log.txt / session_rerecord.json.

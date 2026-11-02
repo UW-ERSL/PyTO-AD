@@ -80,15 +80,18 @@ Rows are keyed by `\label`; figure numbers follow `main.tex`.
 
 ## Regenerating
 
-From `docs/paper/fig_gen/`, with `PYTHONPATH=../../../src`, the PyToLib environment and `PYVISTA_OFF_SCREEN=true`:
+From the repository root (no `cd` needed; the scripts find the repository from their own location), with the PyToLib environment:
 
 ```bash
+export PYTHONPATH=src MPLBACKEND=Agg PYVISTA_OFF_SCREEN=true
 for f in fig01_graphical_abstract fig02_quickstart fig06_teaching_grid \
          fig13_formulations fig_sweep_galleries fig_intro_gegrabcad fig17_casestudy fig04_05_gui; do
-    ~/anaconda3/envs/PyToLib/bin/python $f.py; done
+    ~/anaconda3/envs/PyToLib/bin/python docs/paper/fig_gen/$f.py; done
 ```
 
-GUI figure (`fig:gui_formulation`): `QT_SCALE_FACTOR=2 python gui_session_threehole.py` first (`--keep-recovered` re-records the captures only). It drives the real GUI on the X display (a few minutes), writes the captures, project file and logs to `Results/GUISession_ThreeHole/`; `fig04_05_gui.py` only crops and places them. GUI captures keep the GUI's own colours and text (cropped, never edited); keep the TopOpt Execute window narrow (470 logical px) so its text stays legible at print size.
+GUI figure (`fig:gui_formulation`): `QT_SCALE_FACTOR=2 PYTHONPATH=src python docs/paper/fig_gen/gui_session_threehole.py` first (`--keep-recovered` re-records the captures only). It drives the real GUI on the X display (a few minutes), writes the captures, project file and logs to `Results/GUISession_ThreeHole/`; `fig04_05_gui.py` only crops and places them. GUI captures keep the GUI's own colours and text (cropped, never edited); keep the TopOpt Execute window narrow (470 logical px) so its text stays legible at print size.
+
+The command for every script and run is in `docs/reference/reproducing-the-paper.md`.
 
 `fig02` and `fig06` cache their optimization runs in `docs/paper/fig_gen/_cache/` (git-ignored); delete a cache file to rerun it.
 
