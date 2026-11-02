@@ -1,4 +1,4 @@
-# PyTO runtime requirements.
+# PyTO-AD runtime requirements.
 # Tested with Python 3.10 in the conda environment "PyToLib" (the name run_gui.py looks for); needs Python >= 3.10.
 # Setup (see Readme.md):
 #   conda create -n PyToLib python=3.10
@@ -19,12 +19,14 @@ threadpoolctl                            # OpenBLAS on one thread (see src/pyto/
 numpy-stl                                # STL reading
 trimesh                                  # STL recovery (boolean operations)
 manifold3d                               # boolean engine used by trimesh
-tetgen                                   # tetrahedral meshing
+tetgen                                   # tetrahedral meshing (re-analysis study); tested with 0.8.4
 pyvista                                  # tested with 0.46.3 and 0.49.2 (meshing ports pv.voxelize, an error from 0.49)
 vtk
 PyQt5                                    # GUI
 pyvistaqt                                # GUI 3D view
 ipykernel                                # run main.ipynb
+psutil                                   # CPU check of the paper's timing study (gradient_comparison)
+pygments                                 # code images of the paper's AD showcase (ad_showcase)
 
 # Optional, install only if needed:
 #   cupy-cuda12x (or cupy-cuda11x)       GPU deflation solver, matching your CUDA version

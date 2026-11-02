@@ -12,7 +12,7 @@ requires-python = ">=3.10"
 # Unpinned, as requirements.txt; requirements-lock.txt pins the tested versions.
 dependencies = [
     "numpy", "scipy", "matplotlib", "pillow", "pandas", "torch",
-    "pypardiso; sys_platform != 'darwin'", "pyamg", "numba", "mmapy", "numpy-stl", "trimesh", "manifold3d",
+    "pypardiso; sys_platform != 'darwin'", "pyamg", "numba", "mmapy", "threadpoolctl", "numpy-stl", "trimesh", "manifold3d",
     "tetgen", "pyvista>=0.45", "vtk", "PyQt5", "pyvistaqt",
 ]
 
