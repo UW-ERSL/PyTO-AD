@@ -105,20 +105,62 @@ def _pattern_key(A_csr):
             zlib.crc32(np.ascontiguousarray(A_csr.indices)))
 
 
-def _pardiso_factorize(A_csr):
-    """A PyPardisoSolver holding the factors of A_csr, and A's pattern key: numeric factorization only (phase 22)
+_PARDISO_THREADS = []   # set once: [n] or [None]
+_PARDISO_NOT_SPD = set()  # patterns whose Cholesky failed once (e.g. TensilePlate: an unloaded hinge mode, K singular)
+
+
+def _performance_cores():
+    """Physical performance cores of a hybrid Intel CPU (Linux lists them in /sys/devices/cpu_core), else None."""
+    try:
+        with open("/sys/devices/cpu_core/cpus") as f:
+            cpus = [c for part in f.read().strip().split(",") if part
+                    for c in (range(int(part.split("-")[0]), int(part.split("-")[-1]) + 1))]
+        cores = set()
+        for c in cpus:
+            with open(f"/sys/devices/system/cpu/cpu{c}/topology/core_id") as f:
+                cores.add(f.read().strip())
+        return len(cores) or None
+    except (OSError, ValueError):
+        return None
+
+
+def _set_pardiso_threads(solver):
+    """PARDISO on the performance cores only: on the i7-12700 (8 performance + 4 efficiency cores) a 318k-dof
+    Cholesky factorization takes 7.6 s on 8 threads against 9.2 s on MKL's default 12, as the efficiency cores hold
+    the others back. Applies to MKL's PARDISO domain only (torch keeps its threads); an explicit OMP_NUM_THREADS,
+    MKL_NUM_THREADS or MKL_DOMAIN_NUM_THREADS is respected (e.g. the one-thread timing runs)."""
+    if _PARDISO_THREADS:
+        return
+    import os
+    n = None if {"OMP_NUM_THREADS", "MKL_NUM_THREADS", "MKL_DOMAIN_NUM_THREADS"} & set(os.environ) else _performance_cores()
+    _PARDISO_THREADS.append(n)
+    if n:
+        import ctypes
+        solver.libmkl.MKL_Domain_Set_Num_Threads(ctypes.c_int(n), ctypes.c_int(4))   # 4 = MKL_DOMAIN_PARDISO
+
+
+def _pardiso_factorize(M, mtype):
+    """A PyPardisoSolver holding the factors of M (mtype 11: the full matrix, LU; mtype 2: the upper triangle of a
+    symmetric positive definite matrix, Cholesky), and M's pattern key: numeric factorization only (phase 22)
     when an idle solver already holds the analysis of this pattern, analysis + factorization (phase 12) otherwise."""
-    key = _pattern_key(A_csr)
+    key = (mtype,) + _pattern_key(M)
     analyzed = _PARDISO_ANALYZED.get(key)
     if analyzed:
         solver, phase = analyzed.pop(), 22
     else:
         solver, phase = (_PARDISO_POOL.pop() if _PARDISO_POOL else pypardiso.PyPardisoSolver()), 12
-    solver._check_A(A_csr)                          # as PyPardisoSolver.factorize, with the phase chosen here
-    solver.factorized_A = (solver._hash_csr_matrix(A_csr) if A_csr.nnz > solver.size_limit_storage
-                           else A_csr.copy())
+        solver.set_matrix_type(mtype)
+        solver.iparm[:] = 0                         # MKL's defaults for this matrix type
+    _set_pardiso_threads(solver)
+    solver._check_A(M)                              # CSR, sorted, no empty rows
     solver.set_phase(phase)
-    solver._call_pardiso(A_csr, np.zeros((A_csr.shape[0], 1)))
+    try:
+        solver._call_pardiso(M, np.zeros((M.shape[0], 1)))
+    except Exception:
+        solver.free_memory(True)
+        if len(_PARDISO_POOL) < 8:
+            _PARDISO_POOL.append(solver)
+        raise
     return solver, key
 
 
@@ -137,27 +179,51 @@ def _pardiso_release(solver, key):
 class _PardisoFactors:
     """Keeps a PARDISO factorization alive from the forward solve to the adjoint solve(s).
 
-    The adjoint of a symmetric system (stiffness, conductivity; Dirichlet rows/columns are replaced symmetrically)
-    is the same matrix, so the backward pass solves with these factors instead of factorizing again (plan S8). At
-    38k dof: forward (factorize + solve) ~208 ms, adjoint with stored factors ~33 ms instead of ~200 ms.
+    Symmetric matrices (the FE solvers declare their stiffness and conductivity matrices symmetric; Dirichlet
+    rows/columns are replaced symmetrically by identity rows) are factorized by Cholesky (mtype 2) from the upper
+    triangle: with SIMP's positive minimum stiffness and a constrained rigid-body motion (HexStructuralFEA checks it)
+    they are positive definite. At 318k dof the Cholesky factorization takes 9.2 s and 3.7 GB against 22.4 s and
+    7.0 GB for LU, with solutions equal to 1e-10. Should PARDISO find a matrix not positive definite after all (a
+    singular K, as in TensilePlate, whose support line is a hinge the load does not turn), that matrix pattern is
+    factorized by LU from then on (warned once); unsymmetric matrices always use LU (mtype 11).
 
-    PyPardisoSolver.solve() only reuses factors made by an explicit factorize() call, hence the two-step forward.
-    The backward may run several times on one graph (objective + each constraint), so the factors are released only
-    when autograd frees the graph: weakref.finalize on this holder, which lives on the autograd context. The solver
-    object then goes back to a small pool (PyPardisoSolver has no __del__ that would free the factors itself).
+    The adjoint of a symmetric system is the same matrix, so the backward pass solves with these factors instead of
+    factorizing again (plan S8). At 38k dof: forward (factorize + solve) ~208 ms, adjoint with stored factors ~33 ms
+    instead of ~200 ms. The backward may run several times on one graph (objective + each constraint), so the
+    factors are released only when autograd frees the graph: weakref.finalize on this holder, which lives on the
+    autograd context. The solver object then goes back to a small pool (PyPardisoSolver has no __del__ that would
+    free the factors itself).
     """
 
     def __init__(self, A_csr, symmetric=None):
         import weakref
         self.A = A_csr
-        self.solver, key = _pardiso_factorize(A_csr)
         # the FE solvers say their matrices are symmetric (stiffness, conductivity); check only when not told
         self.symmetric = (bool(symmetric) if symmetric is not None
                           else abs(A_csr - A_csr.T).max() <= 1e-12 * abs(A_csr).max())
+        self.M = None
+        if self.symmetric:
+            M = spy_sprs.triu(A_csr, format="csr")
+            if _pattern_key(M) not in _PARDISO_NOT_SPD:
+                try:
+                    self.solver, key = _pardiso_factorize(M, 2)
+                    self.M = M
+                except pypardiso.pardiso_wrapper.PyPardisoError as e:
+                    _PARDISO_NOT_SPD.add(_pattern_key(M))
+                    import warnings
+                    warnings.warn(f"PARDISO Cholesky failed ({e}): the matrix is not positive definite (singular, "
+                                  "e.g. an unloaded rigid-body or hinge mode); this pattern uses LU from now on.",
+                                  stacklevel=4)
+        if self.M is None:
+            self.M = A_csr
+            self.solver, key = _pardiso_factorize(A_csr, 11)
         weakref.finalize(self, _pardiso_release, self.solver, key)
 
     def solve(self, b):
-        return self.solver.solve(self.A, b)     # phase 33: solve with the stored factors
+        """Phase 33 with the stored factors (PyPardisoSolver.solve would hash or compare the whole matrix first)."""
+        b = np.asfortranarray(b, dtype=np.float64)
+        self.solver.set_phase(33)
+        return self.solver._call_pardiso(self.M, b)
 
 
 class _LUFactors:

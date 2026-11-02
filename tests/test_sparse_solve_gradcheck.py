@@ -161,3 +161,30 @@ def test_pardiso_adjoint_reuses_factors_and_matches_spsolve(structural_problem):
     assert torch.allclose(p2, s2, rtol=1e-8, atol=1e-12 * s2.abs().max())
     gc.collect()
     assert created and all(r() is None for r in created)            # factors freed with the graph
+
+
+def test_pardiso_cholesky_and_lu_fallback():
+    """Symmetric matrices are factorized by Cholesky (upper triangle) and match SuperLU; a symmetric matrix that is
+    not positive definite falls back to LU with one warning, and its pattern skips Cholesky afterwards."""
+    import warnings
+    import pytest
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+    import pyto.autodiff.sparse_solve as S
+    pytest.importorskip("pypardiso")
+    rng = np.random.default_rng(2)
+    dense = rng.uniform(-1.0, 1.0, size=(30, 30))
+    A = sp.csr_matrix(dense @ dense.T + 30 * np.eye(30))
+    b = rng.uniform(size=30)
+    f = S._PardisoFactors(A, symmetric=True)
+    assert f.solver.mtype == 2
+    assert np.allclose(f.solve(b), spsolve(A.tocsc(), b), rtol=1e-10)
+
+    B = sp.csr_matrix(np.diag(np.r_[np.ones(29), -1.0]) + 0.01 * (dense + dense.T))   # symmetric, indefinite
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        g = S._PardisoFactors(B, symmetric=True)
+        h = S._PardisoFactors(B, symmetric=True)
+    assert g.solver.mtype == 11 and h.solver.mtype == 11
+    assert sum("Cholesky failed" in str(x.message) for x in w) == 1
+    assert np.allclose(g.solve(b), spsolve(B.tocsc(), b), rtol=1e-10)
