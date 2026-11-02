@@ -1,12 +1,13 @@
-"""Figs. 14 and 15 (fig:gallery_nhg; the thermo-structural figure; fig:intro_gegrabcad moved to fig_intro_gegrabcad.py): designs from the benchmark sweep of 2026-10-15
+"""Figs. 14 and 15 (fig:gallery_nhg; the thermo-structural figure; fig:intro_gegrabcad moved to fig_intro_gegrabcad.py): designs from the newest benchmark sweep
 (fig:gallery_nhg (d): the converged stress design of the review runs, 2026-10-24).
 
 The sweep saved images, not densities, and rerunning it would not reproduce the tabulated values to the last digit
 (multithreaded round-off), so its own renders are used, in PyTO's own colours, cropped to the part (no title, no
 axis triad). Elements with density above 0.5 are drawn, as in the sweep.
 
-Run from docs/paper/fig_gen:  python fig_sweep_galleries.py  ->  ../figures/generated/fig14_*, fig15_thermostructural
+Run from the repository root:  python docs/paper/fig_gen/fig_sweep_galleries.py  ->  docs/paper/figures/generated/fig14_*, fig15_thermostructural
 """
+import glob
 import os
 
 import numpy as np
@@ -14,7 +15,7 @@ import numpy as np
 from _render import crop_sweep_png, panel_grid, sweep_part_box
 from _style import REPO, TEXT_WIDTH, save
 
-SWEEP = os.path.join(REPO, "Results", "Results_2026-10-15")
+SWEEP = sorted(glob.glob(os.path.join(REPO, "Results", "Results_20*")))[-1]    # newest sweep (folder named by its start date)
 
 
 def img(group, name):
@@ -24,7 +25,8 @@ def img(group, name):
 # (d): the stress-constrained L-bracket (minimum volume, max von Mises <= 400 MPa), converged in 229 iterations with
 # MaxIterations 400 (review item C5; pyto.examples_benchmarks.review_designs, tag 2026-10-24): PyTO's own render of the
 # 0/1 design, the same renderer and image size as the sweep's
-C5 = os.path.join(REPO, "Results", "ReviewDesigns_2026-10-24", "LBracketTopLoad_Vol_Stress_400it", "topology.png")
+C5 = os.path.join(REPO, "Results", "old_results_before_Oct30", "ReviewDesigns_2026-10-24",
+                  "LBracketTopLoad_Vol_Stress_400it", "topology.png")
 fig = panel_grid([img("Structural-NonCompliance", "Inverter"), img("Structural-BodyForce", "CentrifugalPlate"),
                   img("Structural-BodyForce", "GravityPlate"), crop_sweep_png(C5)],
                  ["(a)", "(b)", "(c)", "(d)"], ncols=4, width=TEXT_WIDTH,

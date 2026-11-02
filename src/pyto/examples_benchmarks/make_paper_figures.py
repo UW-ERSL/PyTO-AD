@@ -13,12 +13,12 @@ a black x marks a run that failed, with its reason. Time and memory against prob
 slope (points >= 100k dofs) in the legend. SPSOLVE and PCG are not plotted.
 
 Data (all under Results/; old_results_before_Oct30/ holds the runs from before the 2026-10-30 performance fixes):
-  SolverScaling_2026-10-31b/               10-iteration scaling study, EdgeCantilever 29k-1.06M dofs, AD and analytical
-  GradientComparison_2026-10-31_instr/     AD vs analytical per iteration with phase timers, 1 repeat (MMA)
-  GradientComparison_2026-10-31_plain_s1/s2/  time per iteration, 2 sessions x 3 repeats (MMA)
-  GradientComparison_2026-10-31_memory/    peak memory over 10 MMA iterations
+  SolverScaling_2026-11-01b/               10-iteration scaling study, EdgeCantilever 29k-1.06M dofs, AD and analytical
+  GradientComparison_2026-11-01_instr/     AD vs analytical per iteration with phase timers, 1 repeat (MMA)
+  GradientComparison_2026-11-01_plain_s1/s2/  time per iteration, 2 sessions x 3 repeats (MMA)
+  GradientComparison_2026-11-01_memory/    peak memory over 10 MMA iterations
   Results_<date>/                          benchmark sweep (MMA, AD), the newest one
-  old_results_before_Oct30/SolverScaling_full_2026-10-17(b)/  full optimizations (AD): 85k check, 540k, 1.06M
+  SolverScaling_2026-11-01_full/           full optimizations (AD) at 1.06M dofs: PARDISO, DPCG, DPCG on the GPU
   old_results_before_Oct30/GradientFD/     gradient vs finite-difference step
   ../docs/paper/data/benchmark_problems.csv           objective types of the sweep problems
 
@@ -42,19 +42,19 @@ from matplotlib.lines import Line2D                 # noqa: E402
 RESULTS = "Results"
 OUT = os.path.join(RESULTS, "PaperFigures")
 OLD = os.path.join(RESULTS, "old_results_before_Oct30")   # results recorded before the 2026-10-30 performance fixes
-# 10-iteration scaling study (EdgeCantilever 29k-1.06M dofs, AD and analytical) after the performance fixes
-SCALING = os.path.join(RESULTS, "SolverScaling_2026-10-31b")
-# full optimizations, not rerun after the performance fixes
-FULL = [os.path.join(OLD, "SolverScaling_full_2026-10-17"), os.path.join(OLD, "SolverScaling_full_2026-10-17b")]
+# 10-iteration scaling study (EdgeCantilever 29k-1.06M dofs, AD and analytical), PARDISO with Cholesky
+SCALING = os.path.join(RESULTS, "SolverScaling_2026-11-01b")
+# full optimizations at 1.06M dofs (AD), every solver to convergence
+FULL = [os.path.join(RESULTS, "SolverScaling_2026-11-01_full")]
 GRADCOMP = os.path.join(OLD, "Old", "GRADIENT_COMPARISON_2026-10-15.csv")   # totals only; fallback for OC
 # per-iteration comparison with phase timers, 1 repeat
-GRADCOMP_NEW = os.path.join(RESULTS, "GradientComparison_2026-10-31_instr")
+GRADCOMP_NEW = os.path.join(RESULTS, "GradientComparison_2026-11-01_instr")
 # timing: two uninstrumented sessions (--plain, 3 repeats each); the time-per-iteration figure pools their per-run
 # medians (6 per problem and gradient method)
-GRADCOMP_TIME = [os.path.join(RESULTS, "GradientComparison_2026-10-31_plain_s1"),
-                 os.path.join(RESULTS, "GradientComparison_2026-10-31_plain_s2")]
+GRADCOMP_TIME = [os.path.join(RESULTS, "GradientComparison_2026-11-01_plain_s1"),
+                 os.path.join(RESULTS, "GradientComparison_2026-11-01_plain_s2")]
 # memory of the same pairs over 10 MMA iterations (1 repeat); OC is no longer part of PyTO-AD
-GRADCOMP_MEMORY = {"MMA": os.path.join(RESULTS, "GradientComparison_2026-10-31_memory"),
+GRADCOMP_MEMORY = {"MMA": os.path.join(RESULTS, "GradientComparison_2026-11-01_memory"),
                    "OC": os.path.join(OLD, "GradientComparison_2026-10-22_memory_oc")}
 MEMORY_FIELDS = ("peak_rss_ad_gb", "peak_rss_an_gb", "ad_graph_gb")
 NEW_MIN_PROBLEMS = 20         # use the new comparison for a method once it has at least this many finished pairs
@@ -263,15 +263,42 @@ def fig_time_per_iteration(rows):
                                        + (f" ({k:.2f})" if k is not None else ""), SOLVER_COLOR[s]))
     _dofs_axis(ax)
     ax.set_yscale("log")
-    ax.set_xlim(2.3e4, 1.6e7)                            # room for the label column
+    ax.set_xlim(1.4e4, 1.6e7)                            # room for the left label and the label column
     ax.set_xticks([1e5, 1e6])
-    ax.set_ylim(0.5, 1500)                               # headroom for the column header
+    ax.set_ylim(0.1, 1500)                               # smallest run 0.13 s; headroom for the column header
     ax.set_ylabel("Time per MMA iteration (s)")
     _slope_column(ax, ends, x_col=1.6e6, header="solver-gradient (slope)")
+    crossings = [_crossover(rows, g) for g in ("AUTODIFF", "ANALYTICAL")]
+    x_cross = max(crossings) if None not in crossings else None
+    if x_cross:                                          # right of it PARDISO-AD and -An are both slower than DPCG-AD
+        ax.axvline(x_cross, color="0.35", ls=":", lw=0.9, zorder=0)
+        ax.text(x_cross, 850, f"{x_cross / 1e3:.0f}k DOF", ha="center", va="center", fontsize=6.3, color="0.25",
+                bbox=dict(fc="white", ec="none", pad=0.6))
+        for dx, ha, text in ((0.9, "right", "direct solver\npreferred"), (1.11, "left", "iterative solver\npreferred")):
+            ax.text(x_cross * dx, 420, text, ha=ha, va="center", fontsize=6.5, color="0.25")
+            ax.annotate("", (x_cross * dx ** 5, 170), (x_cross * dx, 170),
+                        arrowprops=dict(arrowstyle="->", color="0.25", lw=0.6))
     _save(fig, "fig_scaling_time_per_iteration_vs_dofs", [SCALING],
           "Median of iterations 2-11 per run. Labels: solver-gradient method (AD = automatic differentiation, An = "
           "analytical) and, in brackets, the log-log slope of the curve fitted on points >= 1e5 dofs. Solid/filled: AD; "
-          "dashed/open: analytical.")
+          "dashed/open: analytical." + (" Dotted line: size above which PARDISO, with AD and with analytical "
+                                        f"gradients, is slower than DPCG-AD on the CPU (log-log interpolation, "
+                                        f"{x_cross:,.0f} dofs)." if x_cross else ""))
+
+
+def _crossover(rows, grad="AUTODIFF"):
+    """DOF at which PARDISO's time per iteration with `grad` overtakes CPU DPCG-AD's (log-log interpolation of their
+    ratio); the smallest run when PARDISO is already slower there."""
+    xp, yp = series(rows, "PARDISO", grad, "s_per_iter")
+    xd, yd = series(rows, "DPCG", "AUTODIFF", "s_per_iter")
+    common = sorted(set(xp) & set(xd))
+    r = [(x, np.log(yp[xp.index(x)] / yd[xd.index(x)])) for x in common]
+    if r and r[0][1] >= 0:
+        return float(r[0][0])
+    for (x0, r0), (x1, r1) in zip(r, r[1:]):
+        if r0 < 0 <= r1:
+            return float(np.exp(np.log(x0) + (np.log(x1) - np.log(x0)) * -r0 / (r1 - r0)))
+    return None
 
 
 def fig_peak_memory(rows):
@@ -403,31 +430,9 @@ def fig_time_breakdown(rows, solver):
 
 
 def _factor_memory(rows):
-    """PARDISO factor memory per size. The 10-iteration study recorded values above 2 GiB modulo 4 GiB (int32
-    overflow, fixed later): exact values are taken from the full runs where they exist; otherwise the value is
-    reconstructed only when exactly one candidate (recorded + k*4 GiB) lies between the previous size's factors and
-    the analytical run's peak memory minus its set-up memory. Ambiguous sizes are left out."""
-    exact = {}
-    for d in FULL:
-        p = os.path.join(d, "solver_scaling_summary.csv")
-        if os.path.exists(p):
-            for r in _rows(p):
-                if r["solver"] == "PARDISO" and _f(r["factor_mem_gb"]):
-                    exact[_f(r["dofs"])] = _f(r["factor_mem_gb"])
-    out, prev = {}, 0.0
-    for r in sorted((r for r in rows if r["solver"] == "PARDISO" and r["gradient"] == "ANALYTICAL"),
-                    key=lambda r: r["dofs_f"]):
-        rec, d = _f(r["factor_mem_gb"]), r["dofs_f"]
-        if d in exact:
-            out[d] = (exact[d], "exact")
-        elif rec is not None:
-            upper = (_f(r["peak_rss_gb"]) or 0) - (_f(r["rss_setup_gb"]) or 0)
-            cand = [rec + 4 * k for k in range(0, 64) if prev < rec + 4 * k <= upper]
-            if len(cand) == 1:
-                out[d] = (cand[0], "exact" if cand[0] == rec else "reconstructed")
-        if d in out:
-            prev = out[d][0]
-    return out
+    """PARDISO factor memory per size, as recorded by the 10-iteration study (iparm(15-17))."""
+    return {r["dofs_f"]: (_f(r["factor_mem_gb"]), "exact") for r in rows
+            if r["solver"] == "PARDISO" and r["gradient"] == "ANALYTICAL" and _f(r["factor_mem_gb"]) is not None}
 
 
 def fig_pardiso_memory_composition(rows):
@@ -453,9 +458,7 @@ def fig_pardiso_memory_composition(rows):
     ax.set_ylabel("Memory (GB)")
     _legend_below(ax)
     _save(fig, "fig_scaling_pardiso_memory_composition_vs_dofs", [SCALING] + FULL,
-          "Factor memory from PARDISO iparm(15-17). Values recorded above 2 GiB in the 10-iteration study wrapped "
-          "around (int32); 540k is exact from the full run, 217k/273k reconstructed as the unique consistent value, "
-          "1.06M omitted (ambiguous).")
+          "Factor memory from PARDISO iparm(15-17), Cholesky factors of the symmetric stiffness matrix.")
 
 
 def fig_cg_iterations(rows):
@@ -506,7 +509,7 @@ def full_runs():
             continue
         for r in _rows(p):
             it = os.path.join(d, r["run_dir"], "iterations.csv")
-            if r["status"] == "OK" and os.path.exists(it) and r["solver"] in SOLVERS and _f(r["dofs"]) > 2e5:
+            if r["status"] in ("OK", "LOW_ACCURACY") and os.path.exists(it) and r["solver"] in SOLVERS and _f(r["dofs"]) > 2e5:
                 out.append((r, _rows(it)))
     return out
 
@@ -530,8 +533,8 @@ def fig_full_objective(runs):
     ax.set_ylabel("Compliance (J)")
     ax.legend(loc="upper right")
     _save(fig, "fig_full_objective_history", FULL,
-          "Full MMA optimizations with AD; the three solvers at 540k dofs follow the same path (final objectives agree "
-          "to ~1e-10, see solver_scaling_checks.csv).")
+          "Full MMA optimizations with AD at 1.06M dofs; the three solvers follow the same path (148 iterations, "
+          "final objectives agree to ~1e-10).")
 
 
 def _place_line_labels(ax, lines, fontsize=6.2, gap_pt=3.0, clear_pt=2.5):
@@ -615,7 +618,7 @@ def fig_full_cumulative_time(runs):
     ax.set_ylim(0, None)
     _place_line_labels(ax, lines)
     _save(fig, "fig_full_cumulative_time", FULL,
-          "Sum of iteration wall times (excludes set-up and final evaluation). Solid: 540k dofs; dashed: 1.06M dofs.")
+          "Sum of iteration wall times (excludes set-up and final evaluation), 1.06M dofs.")
 
 
 def fig_full_iteration_time(runs):
