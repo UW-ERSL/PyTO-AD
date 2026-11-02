@@ -270,17 +270,17 @@ def fig_time_per_iteration(rows):
     _slope_column(ax, ends, x_col=1.6e6, header="solver-gradient (slope)")
     x_cross = _crossover(rows, "AUTODIFF")
     if x_cross:                                          # right of it PARDISO-AD is slower than DPCG-AD (both on the CPU)
-        ax.axvline(x_cross, color="0.35", ls=":", lw=0.9, zorder=0)
-        ax.text(x_cross, 850, f"{x_cross / 1e3:.0f}k DOF", ha="center", va="center", fontsize=6.3, color="0.25",
+        ax.axvline(x_cross, color="k", ls=(0, (5, 3)), lw=1.4, zorder=0)
+        ax.text(x_cross, 850, f"{x_cross / 1e3:.0f}k DOF", ha="center", va="center", fontsize=6.3, color="k", fontweight="bold",
                 bbox=dict(fc="white", ec="none", pad=0.6))
         for dx, ha, text in ((0.9, "right", "direct solver\npreferred"), (1.11, "left", "iterative solver\npreferred")):
-            ax.text(x_cross * dx, 420, text, ha=ha, va="center", fontsize=6.5, color="0.25")
+            ax.text(x_cross * dx, 420, text, ha=ha, va="center", fontsize=6.5, color="k", fontweight="bold")
             ax.annotate("", (x_cross * dx ** 5, 170), (x_cross * dx, 170),
-                        arrowprops=dict(arrowstyle="->", color="0.25", lw=0.6))
+                        arrowprops=dict(arrowstyle="->", color="k", lw=0.8))
     _save(fig, "fig_scaling_time_per_iteration_vs_dofs", [SCALING],
           "Median of iterations 2-11 per run. Labels: solver-gradient method (AD = automatic differentiation, An = "
           "analytical) and, in brackets, the log-log slope of the curve fitted on points >= 1e5 dofs. Solid/filled: AD; "
-          "dashed/open: analytical." + (" Dotted line: size above which PARDISO-AD is slower than DPCG-AD on "
+          "dashed/open: analytical." + (" Dashed line: size above which PARDISO-AD is slower than DPCG-AD on "
                                         f"the CPU (log-log interpolation, "
                                         f"{x_cross:,.0f} dofs)." if x_cross else ""))
 
