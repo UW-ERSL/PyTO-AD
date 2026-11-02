@@ -1,6 +1,6 @@
-# PyTO: Python Topology Optimization
+# PyTO-AD: Python Topology Optimization with Automatic Differentiation
 
-PyTO is a Python library, with a desktop GUI, for **3D topology optimization** of parts on voxel (hexahedral) meshes. You bring an STL of the design space, apply supports and loads, and PyTO finds where material should go to minimize, or maximize, an objective under constraints. Gradients come from **automatic differentiation** (PyTorch autograd through the FE solve), so new objectives and constraints need no hand-derived sensitivities.
+PyTO-AD is a Python library, with a desktop GUI, for **3D topology optimization** of parts on voxel (hexahedral) meshes. You bring an STL of the design space, apply supports and loads, and PyTO-AD finds where material should go to minimize, or maximize, an objective under constraints. Gradients come from **automatic differentiation** (PyTorch autograd through the FE solve), so new objectives and constraints need no hand-derived sensitivities.
 
 <table>
   <tr>
@@ -15,11 +15,11 @@ PyTO is a Python library, with a desktop GUI, for **3D topology optimization** o
     <td width="50%"><img src="docs/images/readme/fig_scaling_time_per_iteration_vs_dofs.png" alt="Time per MMA iteration against degrees of freedom for each solver and gradient method"></td>
   </tr>
   <tr>
-    <td colspan="2"><b>3D designs and scaling to a million unknowns.</b> Left: edge-loaded cantilever, minimum compliance at 25 % volume (84,960 dofs, 132 iterations). Right: time per MMA iteration against problem size, up to about 10<sup>6</sup> dofs, for the direct (PARDISO) and GPU-capable iterative (DPCG) solvers, with automatic-differentiation (AD) and analytical (An) gradients; the fitted slopes are in brackets.</td>
+    <td colspan="2"><b>3D designs and scaling to a million unknowns.</b> Left: edge-loaded cantilever, minimum compliance at 25 % volume (84,960 dofs, 132 iterations). Right: time per MMA iteration against problem size, up to about 10<sup>6</sup> dofs, for the direct (PARDISO) and iterative (DPCG, on the CPU and on the GPU) solvers, with automatic-differentiation (AD) and analytical (An) gradients; the fitted slopes are in brackets. The dashed line marks where, with AD, PARDISO becomes slower than DPCG on the CPU (about 169,000 dofs).</td>
   </tr>
 </table>
 
-**📖 Documentation: [docs/](docs/README.md)**: code and GUI guides, post-processing, extending PyTO, theory and reference.
+**📖 Documentation: [docs/](docs/README.md)**: code and GUI guides, post-processing, extending PyTO-AD, theory and reference.
 
 ## Capabilities
 - **Physics:** linear elasticity, steady heat conduction, and one-way coupled thermo-structural analysis, on voxel meshes made automatically from STL files.
@@ -36,7 +36,7 @@ PyTO is a Python library, with a desktop GUI, for **3D topology optimization** o
   - gradients checked against finite differences;
   - an automated test suite (`pytest`).
 
-Tetrahedral FE is available for re-analysis of exported parts; optimization uses voxel meshes.
+Optimization uses voxel meshes. Tetrahedral FE is used only by the repository's re-analysis study of recovered parts (`pyto.examples_benchmarks.body_fitted_study`); it is not a supported user feature.
 Not available yet: transient thermal, modal and large-deformation analysis.
 
 ## Installation
@@ -111,7 +111,7 @@ To explore the benchmark problems, open `main.ipynb`: [Quick start: notebook](do
 | optimize a custom quantity | [Expressions](docs/code/expressions.md), [User-defined functions](docs/code/user-defined-functions.md) |
 | use the GUI | [GUI overview](docs/gui/overview.md) |
 | plot and export results | [Post-processing](docs/postprocessing/history-and-convergence.md) |
-| add physics, filters, methods or ML | [Extending PyTO](docs/extending/architecture.md) |
+| add physics, filters, methods or ML | [Extending PyTO-AD](docs/extending/architecture.md) |
 | run the benchmarks or the tests | [Benchmarks from code](docs/code/benchmarks-from-code.md), [Testing](docs/reference/testing.md) |
 | reproduce the paper's results | [Reproducing the paper](docs/reference/reproducing-the-paper.md) |
 
@@ -127,16 +127,16 @@ To explore the benchmark problems, open `main.ipynb`: [Quick start: notebook](do
 | `docs/paper/` | scripts for the paper's figures and analyses ([reproducing the paper](docs/reference/reproducing-the-paper.md)) |
 
 ## Contributing
-Open an issue or a pull request. Please run the test suite before submitting ([Testing](docs/reference/testing.md)); new features come with tests ([Testing your extension](docs/extending/testing-your-extension.md)). By contributing, you agree that your contribution is licensed under GPL-3.0, like the rest of PyTO.
+Open an issue or a pull request. Please run the test suite before submitting ([Testing](docs/reference/testing.md)); new features come with tests ([Testing your extension](docs/extending/testing-your-extension.md)). By contributing, you agree that your contribution is licensed under GPL-3.0, like the rest of PyTO-AD.
 
 ## License
 Copyright (c) 2025-2026 UW-ERSL (Engineering Representations and Simulation Laboratory), University of Wisconsin-Madison.
 
-PyTO is open-source software, licensed under the **[GNU General Public License v3.0](LICENSE)** (GPL-3.0):
-- **You may** use, study, change and share PyTO for any purpose, including research, teaching and commercial work.
-- **If you distribute** PyTO, or a program built on it, you must release its source code under GPL-3.0 as well, and keep the copyright and licence notices. Nobody can turn PyTO into closed-source software.
-- **No warranty:** PyTO comes as is; see sections 15–16 of the licence.
+PyTO-AD is open-source software, licensed under the **[GNU General Public License v3.0](LICENSE)** (GPL-3.0):
+- **You may** use, study, change and share PyTO-AD for any purpose, including research, teaching and commercial work.
+- **If you distribute** PyTO-AD, or a program built on it, you must release its source code under GPL-3.0 as well, and keep the copyright and licence notices. Nobody can turn PyTO-AD into closed-source software.
+- **No warranty:** PyTO-AD comes as is; see sections 15–16 of the licence.
 
 The GUI uses PyQt5, which is itself GPL-3.0.
 
-If you use PyTO in academic work, please cite the repository.
+If you use PyTO-AD in academic work, please cite the repository.

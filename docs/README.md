@@ -1,6 +1,6 @@
-# PyTO documentation
+# PyTO-AD documentation
 
-PyTO is a Python library for **3D topology optimization** on voxel (hexahedral) meshes, with a desktop GUI on top. These pages explain how to use it from code, how to use the GUI, how to work with results, and how to extend it with new physics, filters, objectives and optimization methods.
+PyTO-AD is a Python library for **3D topology optimization** on voxel (hexahedral) meshes, with a desktop GUI on top. These pages explain how to use it from code, how to use the GUI, how to work with results, and how to extend it with new physics, filters, objectives and optimization methods.
 
 New here? Start with **[Installation](getting-started/installation.md)**, then the **[code quick start](getting-started/quickstart-code.md)**.
 
@@ -14,7 +14,7 @@ New here? Start with **[Installation](getting-started/installation.md)**, then t
 | [Quick start: GUI](getting-started/quickstart-gui.md) | Your first optimization by clicking |
 | [Quick start: notebook](getting-started/quickstart-notebook.md) | Run any benchmark problem from `main.ipynb` |
 
-## Part 1: Using PyTO from Python
+## Part 1: Using PyTO-AD from Python
 | Page | What you learn |
 |---|---|
 | [Concepts](code/concepts.md) | The objects (mesh, boundary conditions, FE solver, density, responses, formulation, driver) and how they connect |
@@ -49,7 +49,7 @@ New here? Start with **[Installation](getting-started/installation.md)**, then t
 | [Export](postprocessing/export.md) | VTU for ParaView, smooth STL, tetrahedral mesh |
 | [Comparing results](postprocessing/comparing-results.md) | Benchmark sweep outputs and comparison reports |
 
-## Part 4: Extending PyTO
+## Part 4: Extending PyTO-AD
 | Page | What you learn |
 |---|---|
 | [Architecture](extending/architecture.md) | How the package is organized and how one optimization step flows |
@@ -83,6 +83,6 @@ New here? Start with **[Installation](getting-started/installation.md)**, then t
 
 **Runnable examples** used throughout these pages are in [`examples/`](examples/). Run any of them from the repository root, for example `python docs/examples/quickstart.py`.
 
-**License:** PyTO is open source under the [GNU General Public License v3.0](../LICENSE).
+**License:** PyTO-AD is open source under the [GNU General Public License v3.0](../LICENSE).
 
-**Not available yet:** transient thermal analysis, modal analysis, tetrahedral FE analysis and large-deformation analysis. Some files for these exist in the source tree, but they are unfinished and not supported.
+**Not available yet:** transient thermal analysis, modal analysis, tetrahedral FE analysis (apart from the re-analysis study of recovered parts behind the paper) and large-deformation analysis. Some files for these exist in the source tree, but they are unfinished and not supported.
