@@ -268,9 +268,8 @@ def fig_time_per_iteration(rows):
     ax.set_ylim(0.1, 1500)                               # smallest run 0.13 s; headroom for the column header
     ax.set_ylabel("Time per MMA iteration (s)")
     _slope_column(ax, ends, x_col=1.6e6, header="solver-gradient (slope)")
-    crossings = [_crossover(rows, g) for g in ("AUTODIFF", "ANALYTICAL")]
-    x_cross = max(crossings) if None not in crossings else None
-    if x_cross:                                          # right of it PARDISO-AD and -An are both slower than DPCG-AD
+    x_cross = _crossover(rows, "AUTODIFF")
+    if x_cross:                                          # right of it PARDISO-AD is slower than DPCG-AD (both on the CPU)
         ax.axvline(x_cross, color="0.35", ls=":", lw=0.9, zorder=0)
         ax.text(x_cross, 850, f"{x_cross / 1e3:.0f}k DOF", ha="center", va="center", fontsize=6.3, color="0.25",
                 bbox=dict(fc="white", ec="none", pad=0.6))
@@ -281,8 +280,8 @@ def fig_time_per_iteration(rows):
     _save(fig, "fig_scaling_time_per_iteration_vs_dofs", [SCALING],
           "Median of iterations 2-11 per run. Labels: solver-gradient method (AD = automatic differentiation, An = "
           "analytical) and, in brackets, the log-log slope of the curve fitted on points >= 1e5 dofs. Solid/filled: AD; "
-          "dashed/open: analytical." + (" Dotted line: size above which PARDISO, with AD and with analytical "
-                                        f"gradients, is slower than DPCG-AD on the CPU (log-log interpolation, "
+          "dashed/open: analytical." + (" Dotted line: size above which PARDISO-AD is slower than DPCG-AD on "
+                                        f"the CPU (log-log interpolation, "
                                         f"{x_cross:,.0f} dofs)." if x_cross else ""))
 
 
