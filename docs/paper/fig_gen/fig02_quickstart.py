@@ -1,6 +1,6 @@
 """Fig. 2 (fig:quickstart): the three-hole bracket of Listings 1 and 2, delivered designs.
 
-Runs the two tested scripts (docs/examples/quickstart.py and quickstart_displacement.py, in fig_gen/_cache) with only
+Runs the two tested scripts (docs/examples/quickstart.py and quickstart_stress.py, in fig_gen/_cache) with only
 nDOFDesired raised from 20000 to N_DOF, so the thin members are resolved; keeps their final densities, and renders both the same way: one 3D view of the smooth STL
 recovered from each design (as the GUI does it), supports in blue, the load in red. Also records each run's time and, for the caption, the compliance of both designs and the
 share of elements that differ. Cached in _cache/quickstart_*_<N_DOF>.npz.
@@ -19,7 +19,7 @@ from _style import CACHE, REPO, TEXT_WIDTH, save
 
 STL = os.path.join(REPO, "Models", "ThreeHoleBracket", "ThreeHoleBracketThick.STL")
 N_DOF = 80000                                     # the listings use 20000; finer for the figure only
-SCRIPTS = {"compliance": "quickstart.py", "displacement": "quickstart_displacement.py"}
+SCRIPTS = {"compliance": "quickstart.py", "stress": "quickstart_stress.py"}
 
 
 def run(key):

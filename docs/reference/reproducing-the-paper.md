@@ -185,7 +185,8 @@ Each script writes a PDF and a PNG to `docs/paper/figures/generated/` (git-ignor
 | `python docs/paper/fig_gen/run_round2_designs.py threehole ge` | none (runs the fine-mesh designs; the GE bracket alone, `ge`, takes about 15 min) | writes `_cache/round2_threehole.npz` and `_cache/round2_ge.npz` |
 | `python docs/paper/fig_gen/fig01_graphical_abstract.py` | graphical abstract: STL, stress, design, recovered part | `_cache/round2_threehole.npz` |
 | `python docs/paper/fig_gen/fig_intro_gegrabcad.py` | GE bracket in the introduction | `_cache/round2_ge.npz` |
-| `python docs/paper/fig_gen/fig02_quickstart.py` | the two quick-start designs | runs `docs/examples/quickstart.py` and `quickstart_displacement.py` at a finer mesh; cached in `_cache/quickstart_*.npz` |
+| `python docs/paper/fig_gen/fig02_quickstart.py` | the two quick-start designs | runs `docs/examples/quickstart.py` and `quickstart_stress.py` at a finer mesh; cached in `_cache/quickstart_*.npz` |
+| `python docs/paper/fig_gen/fig_stl_recovery.py` | STL recovery step by step (Sec. 6.2) | `_cache/quickstart_compliance_80000.npz` (from `fig02_quickstart.py`) |
 | `QT_SCALE_FACTOR=2 python docs/paper/fig_gen/gui_session_threehole.py` | none (records the GUI session) | writes `Results/GUISession_ThreeHole/` |
 | `python docs/paper/fig_gen/fig04_05_gui.py` | GUI formulation and STL recovery | `Results/GUISession_ThreeHole/raw/` |
 | `python docs/paper/fig_gen/fig06_teaching_grid.py` | MBB beam, filter radius against SIMP exponent | 9 runs, cached in `_cache/teaching_*.npz` |
@@ -203,10 +204,11 @@ QT_SCALE_FACTOR=2 PYTHONPATH=src python docs/paper/fig_gen/gui_session_threehole
 
 ## Quick-start listings
 
-The listings of the paper are the tested scripts in [`docs/examples/`](https://github.com/UW-ERSL/PyTO-AD/tree/main/docs/examples). Each takes under a minute and saves its design image in the folder it is started from:
+The listings of the paper are the tested scripts in [`docs/examples/`](https://github.com/UW-ERSL/PyTO-AD/tree/main/docs/examples). Each takes under a minute at the listings' 20k DOF and saves its design image in the folder it is started from:
 
 ```bash
 python docs/examples/quickstart.py                 # compliance, three-hole bracket -> quickstart_topology.png
+python docs/examples/quickstart_stress.py          # the same with a stress objective (Listing 2, Fig. 3b)
 python docs/examples/quickstart_displacement.py    # the same with a displacement objective
 ```
 

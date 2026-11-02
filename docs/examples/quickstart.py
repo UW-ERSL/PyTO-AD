@@ -2,8 +2,8 @@
 
 The objective and the constraint are expressions; check_gradient compares
 their gradients with finite differences before the run.
-docs/examples/quickstart_displacement.py is the same script with a different
-objective.
+docs/examples/quickstart_stress.py and quickstart_displacement.py are the same
+script with a different objective.
 
 Run from the repository root:  python docs/examples/quickstart.py
 """

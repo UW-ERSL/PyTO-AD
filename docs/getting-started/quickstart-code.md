@@ -80,7 +80,7 @@ compliance 0.3224 J, volume 0.250, 38 FE solves
 
 ## Try next
 - Change `0.25` to `0.2` for a lighter design, or `StructuralTOExamples.ThreeHoleBracketThick` to `StructuralTOExamples.LBracketThickTopLoad`.
-- Change one expression: [`docs/examples/quickstart_displacement.py`](../examples/quickstart_displacement.py) is this script minimizing the deflection of the loaded hole, `"Displacement(LoadHole, magnitude, pnorm)"` over a named node selection. PyTO-AD has no analytical gradient for it; automatic differentiation provides it. More expressions: [Expressions](../code/expressions.md).
+- Change one expression: [`docs/examples/quickstart_stress.py`](../examples/quickstart_stress.py) is this script with the objective `"StressPNorm()"`, the p-norm of the von Mises stress; the design changes clearly (Fig. 3b of the paper). [`docs/examples/quickstart_displacement.py`](../examples/quickstart_displacement.py) is this script minimizing the deflection of the loaded hole, `"Displacement(LoadHole, magnitude, pnorm)"` over a named node selection. PyTO-AD has no analytical gradient for it; automatic differentiation provides it. More expressions: [Expressions](../code/expressions.md).
 - Write your own objective in Python: [User-defined functions](../code/user-defined-functions.md).
 
 ---
