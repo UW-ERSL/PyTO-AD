@@ -213,10 +213,9 @@ def failures(rows):
                                                  "CRASHED")]
 
 
-def _slope_column(ax, items, x_col, min_gap_pt=8.0, header=None):
+def _slope_column(ax, items, x_col, min_gap_pt=8.0):
     """Curve labels in one column at x = x_col, each joined to its curve's last point by a thin black line.
-    items: (x_end, y_end, text, colour). Labels that would overlap are pushed apart vertically; `header` is written
-    above the column."""
+    items: (x_end, y_end, text, colour). Labels that would overlap are pushed apart vertically."""
     fig = ax.figure
     fig.canvas.draw()
     to_pt = 72.0 / fig.dpi
@@ -241,9 +240,6 @@ def _slope_column(ax, items, x_col, min_gap_pt=8.0, header=None):
                     fontsize=6.5, fontweight="bold", color=colour, annotation_clip=False,
                     arrowprops=dict(arrowstyle="-", color="k", lw=0.5, shrinkA=4, shrinkB=1.5,
                                     relpos=(0.0, 0.5)))             # line ends at the label's left edge
-    if header:                                           # just inside the top of the plot, above the column
-        ax.text(x_col, 0.965, header, transform=matplotlib.transforms.blended_transform_factory(ax.transData,
-                ax.transAxes), ha="left", va="top", fontsize=6.3, color="0.3", style="italic")
 
 
 def fig_time_per_iteration(rows):
@@ -267,7 +263,7 @@ def fig_time_per_iteration(rows):
     ax.set_xticks([1e5, 1e6])
     ax.set_ylim(0.1, 1500)                               # smallest run 0.13 s; headroom for the column header
     ax.set_ylabel("Time per MMA iteration (s)")
-    _slope_column(ax, ends, x_col=1.6e6, header="solver-gradient (slope)")
+    _slope_column(ax, ends, x_col=1.6e6)
     x_cross = _crossover(rows, "AUTODIFF")
     if x_cross:                                          # right of it PARDISO-AD is slower than DPCG-AD (both on the CPU)
         ax.axvline(x_cross, color="k", ls=(0, (5, 3)), lw=1.4, zorder=0)

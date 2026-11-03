@@ -1,9 +1,9 @@
 """Fig. 6 (fig:teaching): the MBB beam in a 3 x 3 grid, filter radius (rows) x SIMP exponent (columns).
 
 Each tile is one MMA run (AD gradients, volume fraction <= 0.5, the benchmark's MBB beam, 2.5D) with only those two
-settings changed, delivered as the CONTINUOUS final density, drawn on one scale (white 0, PyTO green 1), so grey
+settings changed, delivered as the CONTINUOUS final density, drawn on one scale (white 0, PyTO green 1), so gray
 regions show. Each tile is labelled with
-  grey   fraction of elements with 0.05 < density < 0.95
+  gray   fraction of elements with 0.1 < density < 0.9 (the gray fraction used throughout the paper)
   c01    compliance of the volume-preserving 0/1 threshold of the design, evaluated with p = 3; the runs' own
          compliances use different stiffness laws (p = 1, 3, 5) and are not comparable across columns.
 
@@ -24,6 +24,11 @@ RADII = (1.1, 1.5, 3.0)              # filter radius, in elements
 PENALTIES = (1.0, 3.0, 5.0)          # SIMP exponent p
 NDOF = 20000
 VOLUME = 0.5
+GRAY = (0.1, 0.9)                    # gray fraction: share of elements with GRAY[0] < density < GRAY[1]
+
+
+def gray_fraction(x):
+    return float(((x > GRAY[0]) & (x < GRAY[1])).mean())
 
 
 def run(radius, p):
@@ -58,11 +63,11 @@ def run(radius, p):
     with torch.no_grad():
         u01 = fe.solve(torch.tensor(x01), mm.MaterialModel.SIMP).numpy()
     res = dict(x=x, centers=np.asarray(mesh.elem_centers, float), elem_size=np.asarray(mesh.elem_size, float),
-               c01=float(np.asarray(bc.force) @ u01), grey=float(((x > 0.05) & (x < 0.95)).mean()),
+               c01=float(np.asarray(bc.force) @ u01), gray=gray_fraction(x),
                fe_solves=int(n_fe), radius=radius, p=p, volume=float(x.mean()))
     os.makedirs(CACHE, exist_ok=True)
     np.savez_compressed(out, **res)
-    print(f"r = {radius}, p = {p}: c01 {res['c01']:.4g} J, grey {res['grey']:.3f}, {n_fe} FE solves, "
+    print(f"r = {radius}, p = {p}: c01 {res['c01']:.4g} J, gray {res['gray']:.3f}, {n_fe} FE solves, "
           f"volume {res['volume']:.3f}", flush=True)
     return res
 
@@ -104,7 +109,8 @@ def main():
             for s in ax.spines.values():
                 s.set_linewidth(0.5)
                 s.set_color("0.55")
-            ax.text(0.5, -0.04, f"$c_{{0/1}}$ = {res['c01']:.3g} J,  grey {100 * res['grey']:.0f} %",
+            # gray fraction from the cached density, so older caches (stored with another threshold) agree
+            ax.text(0.5, -0.04, f"$c_{{0/1}}$ = {res['c01']:.3g} J,  gray {100 * gray_fraction(res['x']):.0f} %",
                     transform=ax.transAxes, ha="center", va="top", fontsize=7.5, color=INK)
             if a == 0:
                 ax.set_title(f"$p$ = {p:g}", fontsize=8.5, pad=3)
@@ -115,7 +121,7 @@ def main():
              rotation=90, ha="center", va="center", fontsize=8)
     fig.text((left + 1.5 * tile_w + gap) / TEXT_WIDTH, 1 - 0.04 / H, "SIMP exponent", ha="center", va="top",
              fontsize=8)
-    # grey scale bar
+    # density scale bar
     cax = fig.add_axes([(left + tile_w + gap) / TEXT_WIDTH, 0.17 / H, tile_w / TEXT_WIDTH, 0.06 / H])
     cb = fig.colorbar(plt.cm.ScalarMappable(cmap=cmap, norm=plt.Normalize(0, 1)), cax=cax,
                       orientation="horizontal")
