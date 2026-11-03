@@ -107,9 +107,10 @@ def crop_sweep_png(path, pad=10, box=None):
     return np.dstack([part, np.full(part.shape[:2], 255, np.uint8)])
 
 
-def panel_grid(images, labels, ncols, width, label_size=8, gap=0.12, label_h=0.17, max_h=None):
+def panel_grid(images, labels, ncols, width, label_size=8, gap=0.12, label_h=0.17, max_h=None, center_rows=False):
     """A figure with images in a grid (equal width per column), each with its part label, "(a)", "(b)", ...,
-    underneath (descriptions go in the LaTeX caption, FIGURE_GUIDE.md). Returns the matplotlib figure."""
+    underneath (descriptions go in the LaTeX caption, FIGURE_GUIDE.md); center_rows centres a last row that is not full.
+    Returns the matplotlib figure."""
     import matplotlib.pyplot as plt
     nrows = int(np.ceil(len(images) / ncols))
     cw = (width - (ncols - 1) * gap) / ncols
@@ -122,17 +123,18 @@ def panel_grid(images, labels, ncols, width, label_size=8, gap=0.12, label_h=0.1
     y = H
     for r in range(nrows):
         y -= row_h[r]
+        shift = (ncols - len(images[r * ncols:(r + 1) * ncols])) * (cw + gap) / 2 if center_rows else 0.0
         for c in range(ncols):
             k = r * ncols + c
             if k >= len(images):
                 break
-            ax = fig.add_axes([c * (cw + gap) / width, y / H, cw / width, row_h[r] / H])
+            ax = fig.add_axes([(shift + c * (cw + gap)) / width, y / H, cw / width, row_h[r] / H])
             ax.imshow(images[k], interpolation="antialiased")
             ax.set_xlim(-0.5, images[k].shape[1] - 0.5)
             ax.set_ylim(images[k].shape[0] - 0.5, -0.5)
             ax.set_anchor("S")
             ax.axis("off")
-            fig.text((c * (cw + gap) + cw / 2) / width, (y - 0.03) / H, labels[k], ha="center", va="top",
+            fig.text((shift + c * (cw + gap) + cw / 2) / width, (y - 0.03) / H, labels[k], ha="center", va="top",
                      fontsize=label_size)
         y -= label_h + gap * 0.5
     return fig
