@@ -51,7 +51,7 @@ def pair(names):
 
 
 imgs = [im for pr in PAIRS for im in pair([n for n, _ in pr])]
-fig = panel_grid(imgs, ["(a)", "(b)", "(c)", "(d)"], ncols=2, width=TEXT_WIDTH, gap=0.25)
+fig = panel_grid(imgs, ["(a)", "(b)", "(c)", "(d)"], ncols=2, width=0.8 * TEXT_WIDTH, gap=0.2)       # printed at 0.8\linewidth, natural size
 for ax, (_name, value) in zip(fig.axes, [v for pr in PAIRS for v in pr]):
     im = ax.get_images()[0].get_array()                                    # centred in the white headroom
     ax.text(im.shape[1] / 2, int(0.075 * im.shape[1]) / 2, f"$J$ = {value}", ha="center", va="center", fontsize=8)
