@@ -18,7 +18,7 @@ from _style import CACHE, LOAD_ARROW, REPO, TEXT_WIDTH, save
 STL = os.path.join(REPO, "Models", "GEGrabCad", "GEGrabCAD.STL")
 VIEW = dict(direction=(0.35, -1.0, 0.9), up=(0, 0, 1), distance=2.2)
 FIXED_TRI = np.arange(3245, 3533)                       # pyto.examples_benchmarks.hex_structural_examples
-FORCE_TRI = np.r_[5071:5287, 6351:6567]
+FORCE_TRI = np.arange(5071, 5487)
 SIGMA = float(os.environ.get("GE_SIGMA", 1.0))   # Gaussian width of the recovery's smoothing, grid spacings
 
 
