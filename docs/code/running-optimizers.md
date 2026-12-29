@@ -17,7 +17,7 @@ u, history, success, message, n_fea = topopt_mma(
     fe_solver, to_params,
     maxMMAIterations=150,        # iteration limit
     timeLimitSecs=36000,         # wall-clock limit
-    move_limit=0.2,              # max change of a density per iteration
+    move_limit=None,             # max change of a density per iteration; None: to_params.MoveLimit (0.2)
     kkt_tol=1e-6, objective_tol=1e-4, constraint_tol=1e-4,   # convergence tests
     print_progress=True,         # print each iteration
     binarize_topology=True,      # round the final design to 0/1 (keeping its volume) and evaluate it
@@ -30,6 +30,7 @@ u, history, success, message, n_fea = topopt_mma(
 - **Safeguard:** if the 0/1 design is more than twice as bad as the last continuous iterate (thresholding cut a load or heat path), the continuous design is returned instead and `message` says so.
 - **Feasibility:** `success` is `False` if a constraint of the returned design is violated by more than `feasibility_tol` (normalized, so 0.01 is 1 % over a `<=` limit or under a `>=` limit), or if the optimizer stopped on a NaN. `message` then names each violated constraint with its value, limit and violation.
 - **Stress constraints:** if the final peak von Mises stress exceeds a stress limit by more than 1 %, `message` says so. This is a warning only: `success` follows the constraint the optimizer was given (the p-norm estimate of the peak stress).
+- **Start:** a uniform density, `to_params.InitialDensity`; when it is `None`, the volume-fraction limit if there is one, else 0.5. For minimum-mass problems with stress limits, a solid start (1.0) with `to_params.MoveLimit = 0.1` avoids large stress swings (see the `LBracketTopLoad_Mass_StressFF` benchmark).
 - **Output:** with `print_progress=False` and no `progress_callback`, `topopt_mma` prints nothing, not even the final summary.
 
 ## What comes back

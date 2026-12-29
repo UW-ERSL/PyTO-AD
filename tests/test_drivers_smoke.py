@@ -115,3 +115,18 @@ def test_mma_reports_an_infeasible_design(structural_fe_solver, structural_probl
     vf = float(history["volfrac"][-1])
     assert status["constraints"][0]["value"] == pytest.approx(vf) == status["constraints"][1]["value"]
     assert capsys.readouterr().out == ""
+
+
+def test_mma_initial_density_and_move_limit_from_to_params(structural_fe_solver, structural_problem):
+    """to_params.InitialDensity sets the uniform start and to_params.MoveLimit caps the change per iteration when
+    topopt_mma gets no move_limit: from 0.8 towards a 0.3 volume limit, one iteration moves the volume by <= 0.01."""
+    import copy
+    from pyto.topopt.common import TO_QOI
+    p = copy.deepcopy(structural_problem[4])
+    p.Constraints = [(TO_QOI.VOLUME_FRACTION, None, 0.3)]
+    p.InitialDensity, p.MoveLimit = 0.8, 0.01
+    _, history, _, _, _ = topopt_mma.topopt_mma(structural_fe_solver, to_params=p, maxMMAIterations=1,
+                                                print_progress=False, binarize_topology=False)
+    vf = [float(np.ravel(v)[0]) for v in history["volfrac"]]
+    assert vf[0] == pytest.approx(0.8)
+    assert 0.8 - 0.01 - 1e-9 <= vf[1] < 0.8

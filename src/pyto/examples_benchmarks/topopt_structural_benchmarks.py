@@ -397,6 +397,11 @@ def getStructuralTOProblem(to_problem: StructuralTOExamples,nDOFDesired = None, 
         to_params.Eliminate_Hanging_Elements = True
         to_params.Objective = (TO_QOI.MASS, None) 
         to_params.Constraints = [ (TO_QOI.STRESS_FAILURE_FACTOR, None, 0.5)]  # failure limit is the opposite of safety factor
+        # Start from the solid (feasible) design with a smaller move limit: from 0.5 with 0.2 the stress swings to
+        # hundreds of times the limit and every run ends in a different design (true peak 0-69 % over the limit);
+        # solid with 0.1 converges, two runs agree within 0.3 % in mass, peak 0.92 x the limit (2026-12-29).
+        to_params.InitialDensity = 1.0
+        to_params.MoveLimit = 0.1
     elif to_problem == StructuralTOExamples.LBracketTopLoad_Vol_Stress:
         structural_problem = StructuralExamples.LBracket
         kwargs['topload'] = 1e5

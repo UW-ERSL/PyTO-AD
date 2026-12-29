@@ -93,6 +93,8 @@ class TOParams: # These are the default parameters
     AMBuildDir: str = '' # Direction of AM build, '','X','Y','Z'
     ElemsToKeep: list[int] = None # List of additional elements to retain in the design
     MaxIterations: int = 150 # Maximum number of iterations
+    InitialDensity: float = None # Uniform starting density (MMA); None: the volume-fraction limit if there is one, else 0.5
+    MoveLimit: float = 0.2 # MMA move limit (largest change of a density per iteration), when topopt_mma gets none
     Enforce_Constraints_MMA: bool = False # Should the constraints be enforced more strongly in GCMMA?
     Eliminate_Hanging_Elements: bool = False # Should the hanging elements be eliminated after optimization?
     MaterialsExcelFile: str = '' # Path to the Excel file containing material properties for MMTO problems

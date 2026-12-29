@@ -106,7 +106,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
                            to_params,
                             maxMMAIterations: int = 150, 
                             timeLimitSecs: float = 36000, #10 hour
-                            move_limit: float = 0.2,
+                            move_limit: float = None,
                             kkt_tol: float = 1.e-6,
                             objective_tol: float = 1.e-4,
                             constraint_tol: float = 1.e-4,
@@ -126,7 +126,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
         volfrac: The target volume fraction.
         penal: The penalization factor for the SIMP method.
         move_limit: The maximum change allowed for the design variables in each
-            iteration.
+            iteration; None: to_params.MoveLimit (0.2 unless the problem sets it).
         kkt_tol: The tolerance for the KKT conditions.
         step_tol: The tolerance for the step size.
         feasibility_tol: Allowed violation of the normalized constraints (value/limit - 1 <= 0) of the returned
@@ -406,7 +406,8 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
     
     # Start from the volume-fraction limit when there is one (Reference-era behaviour). Starting at
     # 0.5 with a 0.1 limit is an infeasible start, and self-weight problems then collapse to zero material.
-    initialDensity = next((c[2] for c in to_params.Constraints if c[0] == TO_QOI.VOLUME_FRACTION), 0.5)
+    initialDensity = to_params.InitialDensity if to_params.InitialDensity is not None else next(
+        (c[2] for c in to_params.Constraints if c[0] == TO_QOI.VOLUME_FRACTION), 0.5)
     x0 = initialDensity * np.ones(num_elems, dtype=float).reshape(-1, 1)
     lowerBound = np.zeros(num_elems, dtype=float).reshape(-1, 1)
     upperBound = np.ones(num_elems, dtype=float).reshape(-1, 1)
@@ -430,7 +431,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
         upperBound,
         maxIterations=maxMMAIterations,
         timeLimitSecs=timeLimitSecs,
-        move_limit=move_limit,
+        move_limit=to_params.MoveLimit if move_limit is None else move_limit,
         # With a beta continuation the objective jumps at every beta change; run the whole schedule.
         fTolerance=0.0 if to_params.HeavisideProjection else objective_tol,
         gTolerance=constraint_tol,
