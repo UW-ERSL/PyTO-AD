@@ -83,6 +83,25 @@ def _stress_limits(to_params, fe_solver):
     return out
 
 
+def _constraint_report(to_params, g):
+    """(name, value, op, limit) of every constraint from its normalized value g (<= 0 when met). Undoes the
+    normalization of compute_constraint_and_gradient / compile_spec: <= b > 0: f/b - 1; <= b <= 0 (or no limit):
+    f - b; >= b: 1 - f/b."""
+    labels = getattr(to_params, "ConstraintLabels", None)
+    out = []
+    for i, v in enumerate(np.asarray(g, dtype=float).flatten()):
+        if labels is not None:                                  # formulation from the GUI / a spec
+            name, op, rhs = labels[i]
+        else:                                                   # benchmark problems
+            kind, _param, rhs = to_params.Constraints[i]
+            name = getattr(kind, "name", str(kind))
+            op = ">=" if kind is TO_QOI.VOLUME_FRACTION_MIN else "<="
+            rhs = 0.0 if rhs is None else float(rhs)
+        value = (1.0 - v) * rhs if op == ">=" else (v + 1.0) * rhs if rhs > 0 else v + rhs
+        out.append((name, value, op, rhs))
+    return out
+
+
 def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fea.HexThermalFEA
                            to_params,
                             maxMMAIterations: int = 150, 
@@ -94,6 +113,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
                             print_progress: bool = True,
                             plot_progress: bool = False,
                             binarize_topology: bool = True,   
+                            feasibility_tol: float = 0.01,
                             progress_callback=None, 
                             iteration_callback=None,
                             plotter=None  
@@ -109,8 +129,13 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
             iteration.
         kkt_tol: The tolerance for the KKT conditions.
         step_tol: The tolerance for the step size.
+        feasibility_tol: Allowed violation of the normalized constraints (value/limit - 1 <= 0) of the returned
+            design; 0.01 = 1 % over the limit.
 
-    Returns: The displacement field of the optimized structure.
+    Returns: (solution field, history, success, errorMsg, nFEAs). success is False when a constraint of the returned
+        design is violated by more than feasibility_tol or the optimizer stopped on a NaN; errorMsg then names the
+        violated constraints. history["status"] holds the stop reason (converged, iteration limit, time limit, NaN)
+        and the value, limit and violation of every constraint.
     """
     def log_message(msg):  # GUI/console logger
         if progress_callback:
@@ -354,24 +379,15 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
             objective_name = getattr(
                 to_params.Objective[0], "name", str(to_params.Objective[0])
             )
-            labels = getattr(to_params, "ConstraintLabels", None)
             if getattr(to_params, "ObjectiveLabel", None) is not None:   # formulation from the GUI / a spec
                 expr, sense = to_params.ObjectiveLabel
                 value = sign * obj * obj0 * (-1.0 if sense == "maximize" else 1.0)   # the driver minimizes -f
                 print(f"{'Max.' if sense == 'maximize' else 'Min.'} Objective ({expr}): {value:.3g}")
             else:
                 print(f"Min. Objective ({objective_name}): {sign * obj * obj0:.3g}")
-            for idx, val in enumerate(c.flatten()):
-                if labels is not None:
-                    # undo compile_spec's normalization: <= b>0: f/b - 1; <= b<=0: f - b; >= b: 1 - f/b
-                    expr, op, rhs = labels[idx]
-                    value = (1.0 - val) * rhs if op == ">=" else (val + 1.0) * rhs if rhs > 0 else val + rhs
-                    status = "ok" if (value >= rhs if op == ">=" else value <= rhs) else "violated"
-                    print(f"Constraint {idx+1} ({expr}): {value:.3g} {op} {rhs:.3g}  {status}")
-                else:
-                    # benchmark problems: every constraint is value/limit - 1 <= 0
-                    rhs = to_params.Constraints[idx][2]
-                    print(f"Constraint {idx+1} ({constraint_names[idx]}): {(val+1)*rhs:.3g} <= {rhs:.3g}?")
+            for idx, (expr, value, op, rhs) in enumerate(_constraint_report(to_params, c)):
+                status = "ok" if (value >= rhs if op == ">=" else value <= rhs) else "violated"
+                print(f"Constraint {idx+1} ({expr}): {value:.3g} {op} {rhs:.3g}  {status}")
 
         mmaIterations += 1
         nFEAs += 1
@@ -404,6 +420,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
         gval,
         dgdx,
         nFEAs,
+        stop_reason,
     ) = runMMA(
         nVariables,
         nConstraints,
@@ -426,6 +443,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
 
     x = np.asarray(xOptimal).flatten()
     x_t = torch.tensor(x, requires_grad=True)
+    notes = []  # warnings and errors for errorMsg
 
     # Continuous evaluation at the optimum. x is the RAW design variable; with
     # density filtering on, the PHYSICAL design is the filtered field returned here.
@@ -477,7 +495,7 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
         warning = (f"Warning: the 0/1 (binarized) design was much worse than the continuous one "
                    f"(objective {float(obj_raw_final):.4g} vs {float(history['objective'][-1]):.4g}; grey fraction "
                    f"{fraction_grey:.2f}), so the continuous design is returned.")
-        errorMsg = warning if errorMsg == "No errors." else f"{errorMsg} {warning}"
+        notes.append(warning)
         x_design = x_phys
         to_params.APPLY_FILTER_TO_DENSITY = False
         try:
@@ -495,22 +513,40 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
     # Leave the final design on the mesh for plotting
     fe_solver.mesh.setPseudoDensity(torch.tensor(x_design))
 
+    # Feasibility of the returned design (normalized constraints, NaN counts as violated)
+    g_final = np.asarray(c_final, dtype=float).flatten()
+    report = _constraint_report(to_params, g_final)
+    history["status"] = {"stop_reason": stop_reason, "iterations": int(nFEAs), "constraints": [
+        {"name": name, "value": float(value), "op": op, "limit": float(rhs), "violation": float(g),
+         "met": bool(g <= feasibility_tol)} for (name, value, op, rhs), g in zip(report, g_final)]}
+    violated = [(r, g) for r, g in zip(report, g_final) if not g <= feasibility_tol]
+    if violated:
+        notes.append("Constraint(s) not met: " + "; ".join(
+            f"{name} = {value:.4g} (limit {op} {rhs:.4g}, "
+            + (f"{100 * g:.1f}% {'under' if op == '>=' else 'over'})" if rhs > 0 else f"over by {g:.3g})")
+            for (name, value, op, rhs), g in violated) + ".")
+    if stop_reason == "NaN":
+        notes.append("Stopped on a NaN in the optimization.")
+    success = not violated and stop_reason != "NaN"
+
     if stress_limits:
         fe_solver.postprocess()  # stresses of the design just evaluated
         solid = x_design > 0.5
         max_vm = float(np.max(np.asarray(fe_solver.vonMisesStress)[solid])) if solid.any() else 0.0
         if max_vm > 1.01 * min(stress_limits):
-            errorMsg = (f"Warning: stress limit exceeded by {100 * (max_vm / min(stress_limits) - 1):.1f}% "
-                        f"(max von Mises {max_vm:.4g} Pa vs limit {min(stress_limits):.4g} Pa)")
+            notes.append(f"Warning: stress limit exceeded by {100 * (max_vm / min(stress_limits) - 1):.1f}% "
+                         f"(max von Mises {max_vm:.4g} Pa vs limit {min(stress_limits):.4g} Pa)")
+    errorMsg = " ".join(notes) or errorMsg
 
-    # Log final line (the separator only follows the per-iteration log)
-    if print_progress:
-        print("-" * 50)
-    log_message(
-        f"Final objective: {obj_raw_final:.4g}, vf: {np.mean(x_filtered_final):.3f}, grey: {fraction_grey:.3f}"
-    )
-    log_message(f"Total Time: {time.time() - tStart:.2f} s")
-    log_message(f"Error: {errorMsg}")
+    # Final summary, only when progress is printed or a callback takes it (stdout stays clean otherwise)
+    if print_progress or progress_callback:
+        if print_progress:
+            print("-" * 50)
+        log_message(
+            f"Final objective: {obj_raw_final:.4g}, vf: {np.mean(x_filtered_final):.3f}, grey: {fraction_grey:.3f}"
+        )
+        log_message(f"Stopped: {stop_reason} after {nFEAs} iterations. Total Time: {time.time() - tStart:.2f} s")
+        log_message(f"Error: {errorMsg}")
 
     return np.asarray(sol), history, success, errorMsg, nFEAs
 

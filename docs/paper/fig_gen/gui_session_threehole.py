@@ -224,7 +224,7 @@ def main():
     grab_main(win, tw, "8_final_main")
     grab(tw, "9_final_topopt")
     res = win.topopt_results
-    record.update(iterations=res["iterations"], converged=res["converged"], objective_final=float(res["objective"]),
+    record.update(iterations=res["iterations"], success=res["success"], objective_final=float(res["objective"]),
                   volume_fraction=float(res["volume_fraction"]),
                   objective_history=[float(np.ravel(v)[0]) for v in res["history"]["objective"]])
     if keep:

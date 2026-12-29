@@ -94,3 +94,24 @@ def test_mma_keeps_continuous_design_when_binarization_cuts_the_heat_path():
     assert "continuous design is returned" in message
     assert 0.0 < np.min(fe.mesh.elemPseudoDensity) < 1.0 or np.any((fe.mesh.elemPseudoDensity > 0.01) &
                                                                     (fe.mesh.elemPseudoDensity < 0.99))
+
+
+def test_mma_reports_an_infeasible_design(structural_fe_solver, structural_problem, capsys):
+    """Volume <= 0.3 and >= 0.6 cannot both hold: success must be False, the message must name the violated
+    constraint, history['status'] must give the stop reason, and print_progress=False must print nothing
+    (topopt_mma used to return success=True and 'No errors.' here, and always printed its final summary)."""
+    import copy
+    from pyto.topopt.common import TO_QOI
+    p = copy.deepcopy(structural_problem[4])
+    p.Constraints = [(TO_QOI.VOLUME_FRACTION, None, 0.3), (TO_QOI.VOLUME_FRACTION_MIN, None, 0.6)]
+    _, history, ok, message, _ = topopt_mma.topopt_mma(structural_fe_solver, to_params=p, maxMMAIterations=5,
+                                                       print_progress=False)
+    status = history["status"]
+    assert not ok
+    assert "not met" in message
+    assert status["stop_reason"] == "iteration limit"
+    assert [c["op"] for c in status["constraints"]] == ["<=", ">="]
+    assert not all(c["met"] for c in status["constraints"])
+    vf = float(history["volfrac"][-1])
+    assert status["constraints"][0]["value"] == pytest.approx(vf) == status["constraints"][1]["value"]
+    assert capsys.readouterr().out == ""

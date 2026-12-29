@@ -21,20 +21,23 @@ u, history, success, message, n_fea = topopt_mma(
     kkt_tol=1e-6, objective_tol=1e-4, constraint_tol=1e-4,   # convergence tests
     print_progress=True,         # print each iteration
     binarize_topology=True,      # round the final design to 0/1 (keeping its volume) and evaluate it
+    feasibility_tol=0.01,        # constraint violation allowed for success (normalized: 0.01 = 1 % over the limit)
     progress_callback=None,      # fn(message: str): receives log messages instead of print
     iteration_callback=None)     # fn(history: dict): called after every iteration
 ```
 - **Convergence:** it stops when the objective changes by less than `objective_tol` and the constraints hold within `constraint_tol`, when the KKT residual is below `kkt_tol`, or at the iteration or time limit. With Heaviside projection on, the objective test is off, so β can finish its continuation.
 - **Final evaluation:** the returned design is evaluated once more with the filter turned off, because the design is already physical. With `binarize_topology=True` it is first thresholded to 0/1 at the level that keeps the volume. So the **last history entry is the delivered design**; the one before it is the last continuous iterate.
 - **Safeguard:** if the 0/1 design is more than twice as bad as the last continuous iterate (thresholding cut a load or heat path), the continuous design is returned instead and `message` says so.
-- **Stress constraints:** if the final peak von Mises stress exceeds a stress limit by more than 1 %, `message` says so.
+- **Feasibility:** `success` is `False` if a constraint of the returned design is violated by more than `feasibility_tol` (normalized, so 0.01 is 1 % over a `<=` limit or under a `>=` limit), or if the optimizer stopped on a NaN. `message` then names each violated constraint with its value, limit and violation.
+- **Stress constraints:** if the final peak von Mises stress exceeds a stress limit by more than 1 %, `message` says so. This is a warning only: `success` follows the constraint the optimizer was given (the p-norm estimate of the peak stress).
+- **Output:** with `print_progress=False` and no `progress_callback`, `topopt_mma` prints nothing, not even the final summary.
 
 ## What comes back
 | Return | Meaning |
 |---|---|
 | `u` | solution of the final design (numpy): displacements or temperatures |
 | `history` | per-iteration values, below |
-| `success` | `False` if the run failed |
+| `success` | `False` if a constraint of the returned design is violated (beyond `feasibility_tol`) or the run hit a NaN |
 | `message` | `"No errors."`, or a warning or error |
 | `n_fea` | number of FE solves |
 
@@ -43,6 +46,7 @@ u, history, success, message, n_fea = topopt_mma(
 | `objective` | objective per iteration, in physical units (for `maximize`, the minimized value, i.e. −f) |
 | `volfrac` | mean physical density per iteration |
 | `constraint_1`, `constraint_2`, ... | each constraint in its normalized form `g ≤ 0` (`value/limit − 1` for a `<=` constraint) |
+| `status` | after the run: `stop_reason` (`converged`, `iteration limit`, `time limit` or `NaN`), `iterations`, and per constraint `name`, `value`, `op`, `limit`, `violation` (normalized `g`) and `met` |
 
 The design itself is on the mesh: `fe_solver.mesh.elemPseudoDensity`. For plots and evaluation, see [Part 3](../postprocessing/history-and-convergence.md).
 

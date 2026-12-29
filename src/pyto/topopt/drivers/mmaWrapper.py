@@ -82,6 +82,7 @@ def runMMA(nVariables,nConstraints,optimizationFunction,X0,lowerBound,
 	fErr = 1
 	gErr = 1
 	tStart = time.time()
+	reason = None  # why the loop stopped: converged, iteration limit, time limit or NaN
 	while ( kktnorm > kkttol and outit < maxoutit) :
 		
 		outit += 1
@@ -117,18 +118,23 @@ def runMMA(nVariables,nConstraints,optimizationFunction,X0,lowerBound,
 		if (fErr < fTolerance and gErr < gTolerance):
 			if(verbose):
 				log_message(f'Convergence reached with fEerr: {fErr:.3e} and max(gval): {gErr:.3e}')
+			reason = "converged"
 			break
 	
 		f0valPrev = f0val.copy()
 		if (time.time() - tStart > timeLimitSecs):
 			log_message(f"Time limit of {timeLimitSecs:0.2f} reached, exiting...")
+			reason = "time limit"
 			break	
 		if np.isnan(kktnorm):
 			log_message("kktnorm is nan, something wrong in the optimization function, exiting...")
+			reason = "NaN"
 			break
+	if reason is None:
+		reason = "converged" if kktnorm <= kkttol else "iteration limit"
 			
 	if(verbose):
 		log_message(f"MMA (secs):  {timeMMA:0.2f}")
 		log_message(f"FuncEval (secs): {timeFuncEval:0.2f}")
 
-	return [xval,f0val, df0dx, gval, dgdx,outit]
+	return [xval,f0val, df0dx, gval, dgdx,outit,reason]

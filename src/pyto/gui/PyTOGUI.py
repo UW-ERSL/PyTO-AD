@@ -4997,13 +4997,13 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.optimize_button.setEnabled(True)
         self.stop_button.setEnabled(False)
         
-        # A run that stopped at its iteration limit (e.g. 'Maximum iterations reached') still produced a
-        # design; keep it viewable instead of discarding it.
+        # A run whose design misses a constraint (or stopped early) still produced a design; keep it viewable
+        # instead of discarding it.
         has_design = history is not None and bool(history.get('objective') if isinstance(history, dict) else False)
         if (success or has_design) and history is not None:
             if not success:
                 self.parent.message_text.append(
-                    f"The optimization did not converge ({error_msg}); showing the design it reached.")
+                    f"The optimization did not succeed ({error_msg}); showing the design it reached.")
             # Handle different history formats from different optimization methods
             final_objective = 0.0
             final_volume = 0.0
@@ -5023,7 +5023,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
                     final_volume = float(np.ravel(history['volfrac'][-1])[0])
                 if history.get('objective'):
                     final_objective = display_objective(self.spec, [history['objective'][-1]])[0]
-                self.history_update.emit({k: list(v) for k, v in history.items() if k != "change"})
+                self.history_update.emit({k: list(v) for k, v in history.items() if k not in ("change", "status")})
             
             self.parent.message_text.append(f"Topology optimization ({self.physics}) finished")
             self.parent.message_text.append(f"Method: {self.spec.method.name}")
@@ -5039,7 +5039,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
                 'volume_fraction': final_volume,
                 'objective': final_objective,
                 'iterations': n_iterations,
-                'converged': bool(success),
+                'success': bool(success),   # constraints met (topopt_mma); history['status'] has the details
                 'density': np.asarray(self.parent.hex_mesh.elemPseudoDensity).copy(),
                 'history': history,
                 'displacement': u,
