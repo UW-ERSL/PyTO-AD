@@ -439,7 +439,7 @@ def write_report(root, tag, skipped=(), header=""):
         md += ["## Not run (analytical sensitivities not available)", "", "| Problem | Reason |", "|---|---|"]
         md += [f"| {p} | {why} |" for p, why in skipped] + [""]
     path = os.path.join(root, f"GRADIENT_COMPARISON_{tag}.md")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(md))
     return path, pairs
 
@@ -448,7 +448,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="AD vs analytical sensitivities on the benchmark problems, per iteration.")
     ap.add_argument("--problems", nargs="*", help="problem names, or Enum.Name (default: the whole sweep)")
     ap.add_argument("--methods", nargs="*", default=["MMA"], choices=list(METHODS))
-    ap.add_argument("--solver", choices=["PARDISO", "SPSOLVE", "DPCG", "PCG"], default=None,
+    ap.add_argument("--solver", choices=["PARDISO", "SPSOLVE", "DPCG", "PCG", "DPCG_MF"], default=None,
                     help="linear solver for both modes (default: the sweep's choice, PARDISO or DPCG by size)")
     ap.add_argument("--repeats", type=int, default=1, help="runs per problem and gradient method (3 for the paper)")
     ap.add_argument("--max-iters", type=int, default=None,

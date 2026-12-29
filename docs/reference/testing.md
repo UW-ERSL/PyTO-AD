@@ -17,6 +17,8 @@ PYTHONPATH=src MPLBACKEND=Agg PYVISTA_OFF_SCREEN=true QT_QPA_PLATFORM=offscreen 
 |---|---|
 | `conftest.py` | shared fixtures: small structural (ShortCantileverTipLoad) and thermal (HeatPlate) problems |
 | `test_sparse_solve_gradcheck.py` | the differentiable linear solve (`torch.autograd.gradcheck`), PARDISO factor reuse, DPCG vs direct, `adjoint_solve` reusing the forward factorization |
+| `test_dpcg_mf.py` | DPCG_MF (matrix-free DPCG): solutions and gradients vs direct solves and assembled DPCG, CPU vs GPU |
+| `test_extrude_filter.py`, `test_fast_setup.py` | the extrude filter and `FilterChain` against the multiplied-out filter; the fast setup routines (connected components, deflation group merge, STL triangle-to-node mapping) against plain reference versions |
 | `test_qoi_gradients.py` | built-in objectives and constraints vs finite differences |
 | `test_responses.py` | the response registry: values vs independent calculations, gradients vs finite differences |
 | `test_expressions.py` | the expression compiler: values, gradients, rejected input, error messages |

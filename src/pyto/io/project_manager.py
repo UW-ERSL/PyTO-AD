@@ -37,21 +37,16 @@ class ProjectManager:
         tol = min(mesh.elem_size) * 0.9
 
         fixed_nodes = set()
-        for face_idx in fixed_faces:
-            if face_idx < stl_geom.stl_n_triangles:
-                distances = stl_geom.find_points_triangle_distances_vectorized(boundary_points, face_idx)
-                close_nodes_mask = distances < tol
-                nodes_for_face = boundary_nodes[close_nodes_mask]
-                fixed_nodes.update(nodes_for_face)
+        for idx in stl_geom.points_near_each_triangle(
+                boundary_points, [f for f in fixed_faces if f < stl_geom.stl_n_triangles], tol):
+            fixed_nodes.update(boundary_nodes[idx])
 
         load_nodes_groups = []
         for face_indices in load_faces_groups:
             load_nodes = set()
-            for face_idx in face_indices:
-                if face_idx < stl_geom.stl_n_triangles:
-                    distances = stl_geom.find_points_triangle_distances_vectorized(boundary_points, face_idx)
-                    close_nodes_mask = distances < tol
-                    load_nodes.update(boundary_nodes[close_nodes_mask])
+            for idx in stl_geom.points_near_each_triangle(
+                    boundary_points, [f for f in face_indices if f < stl_geom.stl_n_triangles], tol):
+                load_nodes.update(boundary_nodes[idx])
             load_nodes_groups.append(load_nodes)
 
         fixed_dofs = []
@@ -104,6 +99,7 @@ class ProjectManager:
         solver_map = {
             "PARDISO": lin_solv.Solvers.PARDISO,
             "DPCG": lin_solv.Solvers.DPCG,
+            "DPCG_MF": lin_solv.Solvers.DPCG_MF,
             "PCG": lin_solv.Solvers.PCG,
             "PYAMG": lin_solv.Solvers.PYAMG,
             "SPSOLVE": lin_solv.Solvers.SPSOLVE
@@ -156,14 +152,10 @@ class ProjectManager:
             triangle_indices = temp_group.get('triangles', [])
             temperature = temp_group.get('temperature', 300.0)
 
-            for face_idx in triangle_indices:
-                if face_idx < stl_geom.stl_n_triangles:
-                    distances = stl_geom.find_points_triangle_distances_vectorized(boundary_points, face_idx)
-                    close_nodes_mask = distances < tol
-                    nodes_for_face = boundary_nodes[close_nodes_mask]
-
-                    for node in nodes_for_face:
-                        fixed_temps[node] = temperature
+            for idx in stl_geom.points_near_each_triangle(
+                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
+                for node in boundary_nodes[idx]:
+                    fixed_temps[node] = temperature
 
         thermal_load = np.zeros(mesh.num_nodes)
 
@@ -172,11 +164,9 @@ class ProjectManager:
             heat_flux = flux_group.get('heat_flux', 0.0)
 
             flux_nodes = set()
-            for face_idx in triangle_indices:
-                if face_idx < stl_geom.stl_n_triangles:
-                    distances = stl_geom.find_points_triangle_distances_vectorized(boundary_points, face_idx)
-                    close_nodes_mask = distances < tol
-                    flux_nodes.update(boundary_nodes[close_nodes_mask])
+            for idx in stl_geom.points_near_each_triangle(
+                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
+                flux_nodes.update(boundary_nodes[idx])
 
             if flux_nodes:
                 flux_per_node = heat_flux / len(flux_nodes)
@@ -188,11 +178,9 @@ class ProjectManager:
             total_heat = heat_group.get('total_heat', 0.0)
 
             heat_nodes = set()
-            for face_idx in triangle_indices:
-                if face_idx < stl_geom.stl_n_triangles:
-                    distances = stl_geom.find_points_triangle_distances_vectorized(boundary_points, face_idx)
-                    close_nodes_mask = distances < tol
-                    heat_nodes.update(boundary_nodes[close_nodes_mask])
+            for idx in stl_geom.points_near_each_triangle(
+                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
+                heat_nodes.update(boundary_nodes[idx])
 
             if heat_nodes:
                 heat_per_node = total_heat / len(heat_nodes)
@@ -245,6 +233,7 @@ class ProjectManager:
         solver_map = {
             "PARDISO": lin_solv.Solvers.PARDISO,
             "DPCG": lin_solv.Solvers.DPCG,
+            "DPCG_MF": lin_solv.Solvers.DPCG_MF,
             "PCG": lin_solv.Solvers.PCG,
             "PYAMG": lin_solv.Solvers.PYAMG,
             "SPSOLVE": lin_solv.Solvers.SPSOLVE

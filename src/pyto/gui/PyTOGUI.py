@@ -3257,7 +3257,7 @@ class AnalysisWindow(QtWidgets.QDialog):
         solver_layout = QtWidgets.QHBoxLayout()
         solver_layout.addWidget(QtWidgets.QLabel("Solver Type"))
         self.solver_combo = QtWidgets.QComboBox()
-        self.solver_combo.addItems(["PARDISO", "DPCG", "PCG", "PYAMG", "SPSOLVE"])
+        self.solver_combo.addItems(["PARDISO", "DPCG", "DPCG_MF", "PCG", "PYAMG", "SPSOLVE"])
         solver_layout.addWidget(self.solver_combo)
         layout.addLayout(solver_layout)
         
@@ -3385,10 +3385,8 @@ class AnalysisWindow(QtWidgets.QDialog):
             boundary_nodes, boundary_points, tolerance = self.get_boundary_mapping_data()
         
         surface_nodes = set()
-        for tri_idx in triangle_indices:
-            distances = self.parent.stl_geom.find_points_triangle_distances_vectorized(boundary_points, tri_idx)
-            close_mask = distances < tolerance
-            surface_nodes.update(boundary_nodes[close_mask])
+        for idx in self.parent.stl_geom.points_near_each_triangle(boundary_points, triangle_indices, tolerance):
+            surface_nodes.update(boundary_nodes[idx])
         
         return surface_nodes
     
@@ -3659,6 +3657,7 @@ class AnalysisWindow(QtWidgets.QDialog):
         solver_map = {
             "PARDISO": linear_solvers.Solvers.PARDISO,
             "DPCG": linear_solvers.Solvers.DPCG,
+            "DPCG_MF": linear_solvers.Solvers.DPCG_MF,
             "PCG": linear_solvers.Solvers.PCG,
             "PYAMG": linear_solvers.Solvers.PYAMG,
             "SPSOLVE": linear_solvers.Solvers.SPSOLVE
@@ -3796,7 +3795,7 @@ class AnalysisWindow(QtWidgets.QDialog):
         # Before calling fe_solver.solve()
         if self.get_solver() == linear_solvers.Solvers.DPCG:
             self.parent.dsolver = deflation.DeflationSolver()
-            nGroups = min(self.parent.dsolver.maxGroups, max(self.parent.dsolver.minGroups, round(3*self.parent.hex_mesh.num_nodes/self.parent.dsolver.dofPerGroup)))
+            nGroups = max(self.parent.dsolver.minGroups, round(3*self.parent.hex_mesh.num_nodes/self.parent.dsolver.dofPerGroup))
             self.parent.dsolver.create_deflation_groups(self.parent.hex_mesh, nGroups)
             self.parent.dsolver.create_deflation_matrix(self.parent.hex_mesh)
         else:

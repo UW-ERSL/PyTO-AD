@@ -1,7 +1,7 @@
 
 
 import numpy as np
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, diags
 from scipy.spatial import cKDTree
 import pyto.core.hex_mesher as hex_mesher
 
@@ -555,153 +555,85 @@ def createZAngularSymmetryFilter(mesh: hex_mesher.HexMesher, n_fold: int) -> tup
 	return HAZ
 
 
-def createXExtrudeFilter(mesh: hex_mesher.HexMesher):	
-	"""Create a filter matrix for extruding elements all the way through in the X direction.
-	
-	Args:
-		mesh: The mesh object.
-	
-	Returns:
-		tuple containing:
-			HXE: Sparse matrix that when multiplied with density vector enforces X extrusion
-			HXEs: Array of row sums of HXE matrix
-	"""
-	num_elems = mesh.num_elems
-	x_max = mesh.elem_centers[:, 0].max()
-	x_min = mesh.elem_centers[:, 0].min()
-	# Initialize COO matrix arrays
-	rows = []
-	cols = []
-	data = []
-	elemsProcessed = []
-	for i in range(num_elems):
-		elemCenter = mesh.elem_centers[i, :]
-		# sufficient to process elements with x = x_min 
-		if i in elemsProcessed:
-			continue
-		# Find all elements along the x-axis for current y,z position
-		# Count unique x positions in mesh
-		num_x_layers = mesh.grid[0]
-		x_positions = np.linspace(x_min, x_max, num_x_layers)
-		matching_elems = []
-		for x in x_positions:
-			test_point = np.array([x, elemCenter[1], elemCenter[2]])
-			elem_id = mesh.get_element_near_point(test_point)
-			if (elem_id == -1):
-				continue
-			if elem_id not in matching_elems: # Avoid duplicates
-				matching_elems.append(elem_id)
-	
-		matching_elems.append(i)
-		# Add all matching elements to processed list to avoid redundant processing
-		elemsProcessed.extend(matching_elems)
-		# Set equal weights for all matching elements
-		weight = 1.0 / len(matching_elems)
-		for m1 in matching_elems:
-			for m2 in matching_elems:
-				rows.append(m1)
-				cols.append(m2)
-				data.append(weight)
+class FilterChain:
+	"""A density filter H = A_1 A_2 ... A_k kept as its sparse factors, never multiplied out (createFilters, 2026-12-15).
 
-	HXE = coo_matrix((data, (rows, cols)), shape=(num_elems, num_elems)).tocsc()
-	return HXE
+	Multiplied out, a z-extruded filter has ~9 x (layers) entries per row: 653M at 4.12M DOF, ~29 GB with its two torch
+	copies. Its factors (smoothing, symmetry, and an extrusion as P^T and W P) hold ~30M. Supports what the drivers do with
+	the scipy matrix it replaces: H @ x and H * x (vector or column block), H.T, shape, and tocoo() (multiplied out, for
+	small meshes only).
+	"""
+
+	def __init__(self, factors):
+		self.factors = [A.tocsr() for A in factors]
+		self.shape = (self.factors[0].shape[0], self.factors[-1].shape[1])
+
+	def __matmul__(self, x):
+		for A in reversed(self.factors):
+			x = A @ x
+		return x
+
+	__mul__ = __matmul__
+
+	@property
+	def T(self):
+		return FilterChain([A.T for A in reversed(self.factors)])
+
+	def tocoo(self):
+		H = self.factors[0]
+		for A in self.factors[1:]:
+			H = H @ A
+		return H.tocoo()
+
+
+def _createExtrudeFilter(mesh: hex_mesher.HexMesher, axis: int, factored: bool = False):
+	"""Averaging filter over each line of elements along `axis` (0, 1, 2 = X, Y, Z), for the extrude filters below.
+
+	For each element not yet seen, the elements nearest to mesh.grid[axis] equally spaced points along `axis` through its
+	center (and the element itself once more) form one line; every pair (m1, m2) in that line gets weight 1/len(line).
+	Same matrix as the per-axis loops used before 2026-12-15, built in O(n): a boolean array marks the elements already
+	seen (was `i in list`, O(n) per element, O(n^2) in all: ~2.5 h for the z-extrude filter at 1.33M elements), and the
+	entries come as P^T diag(w) P (P: line x element counts) instead of Python lists of len(line)^2 per line.
+	factored: return the two factors [P^T, diag(w) P] (~n entries each) instead of their product (~n x len(line)).
+	"""
+	centers = mesh.elem_centers
+	positions = np.linspace(centers[:, axis].min(), centers[:, axis].max(), mesh.grid[axis])
+	seen = np.zeros(mesh.num_elems, dtype=bool)
+	line_of, elems, weights = [], [], []
+	for i in range(mesh.num_elems):
+		if seen[i]:
+			continue
+		matching, in_line = [], set()   # in_line: membership through a set (was the list: grid[axis] comparisons a lookup)
+		point = centers[i, :].copy()
+		for s in positions:
+			point[axis] = s
+			# ponytail: one nearest-element lookup per element (~n Python calls); a KD-tree query of all points at
+			# once would be faster but can break distance ties differently in voids
+			elem_id = mesh.get_element_near_point(point)
+			if elem_id != -1 and elem_id not in in_line:
+				matching.append(elem_id)
+				in_line.add(elem_id)
+		matching.append(i)   # kept as before: the first element of a line is listed twice (weight counts it twice)
+		seen[matching] = True
+		line_of.extend([len(weights)] * len(matching))
+		elems.extend(matching)
+		weights.append(1.0 / len(matching))
+	P = coo_matrix((np.ones(len(elems)), (line_of, elems)), shape=(len(weights), mesh.num_elems)).tocsr()
+	if factored:
+		return [P.T.tocsr(), (diags(weights) @ P).tocsr()]
+	return (P.T @ diags(weights) @ P).tocsc()
+
+
+def createXExtrudeFilter(mesh: hex_mesher.HexMesher):
+	"""Filter matrix that extrudes the density all the way through in the X direction (average over each X line)."""
+	return _createExtrudeFilter(mesh, 0)
+
+
 def createYExtrudeFilter(mesh: hex_mesher.HexMesher):
-	"""Create a filter matrix for extruding elements all the way through in the Y direction.
-	
-	Args:
-		mesh: The mesh object.
-	
-	Returns:
-		tuple containing:
-			HYE: Sparse matrix that when multiplied with density vector enforces Y extrusion
-			HYEs: Array of row sums of HYE matrix
-	"""
-	num_elems = mesh.num_elems
-	y_max = mesh.elem_centers[:, 1].max()
-	y_min = mesh.elem_centers[:, 1].min()
-	# Initialize COO matrix arrays
-	rows = []
-	cols = []
-	data = []
-	elemsProcessed = []
-	for i in range(num_elems):
-		elemCenter = mesh.elem_centers[i, :]
-		# sufficient to process elements with y = y_min 
-		if i in elemsProcessed:
-			continue
-		# Find all elements along the y-axis for current x,z position
-		# Count unique y positions in mesh
-		num_y_layers = mesh.grid[1]
-		y_positions = np.linspace(y_min, y_max, num_y_layers)
-		matching_elems = []
-		for y in y_positions:
-			test_point = np.array([elemCenter[0], y, elemCenter[2]])
-			elem_id = mesh.get_element_near_point(test_point)
-			if (elem_id == -1):
-				continue
-			if elem_id not in matching_elems: # Avoid duplicates
-				matching_elems.append(elem_id)
-	
-		matching_elems.append(i)
-		# Add all matching elements to processed list to avoid redundant processing
-		elemsProcessed.extend(matching_elems)
-		# Set equal weights for all matching elements
-		weight = 1.0 / len(matching_elems)
-		for m1 in matching_elems:
-			for m2 in matching_elems:
-				rows.append(m1)
-				cols.append(m2)
-				data.append(weight)
+	"""Filter matrix that extrudes the density all the way through in the Y direction (average over each Y line)."""
+	return _createExtrudeFilter(mesh, 1)
 
-	HYE = coo_matrix((data, (rows, cols)), shape=(num_elems, num_elems)).tocsc()
-	return HYE
+
 def createZExtrudeFilter(mesh: hex_mesher.HexMesher):
-	"""Create a filter matrix for extruding elements all the way through in the Z direction.
-	
-	Args:
-		mesh: The mesh object.
-	
-	Returns:
-		tuple containing:
-			HZE: Sparse matrix that when multiplied with density vector enforces Z extrusion
-			HZEs: Array of row sums of HZE matrix
-	"""
-	num_elems = mesh.num_elems
-	z_max = mesh.elem_centers[:, 2].max()
-	z_min = mesh.elem_centers[:, 2].min()
-	# Initialize COO matrix arrays
-	rows = []
-	cols = []
-	data = []
-	elemsProcessed = []
-	for i in range(num_elems):
-		elemCenter = mesh.elem_centers[i, :]
-		# sufficient to process elements with z = z_min 
-		if i in elemsProcessed:
-			continue
-		# Find all elements along the z-axis for current x,y position
-		# Count unique z positions in mesh
-		num_z_layers = mesh.grid[2]
-		z_positions = np.linspace(z_min, z_max, num_z_layers)
-		matching_elems = []
-		for z in z_positions:
-			test_point = np.array([elemCenter[0], elemCenter[1], z])
-			elem_id = mesh.get_element_near_point(test_point)
-			if (elem_id == -1):
-				continue
-			if elem_id not in matching_elems: # Avoid duplicates
-				matching_elems.append(elem_id)
-	
-		matching_elems.append(i)
-		# Add all matching elements to processed list to avoid redundant processing
-		elemsProcessed.extend(matching_elems)
-		# Set equal weights for all matching elements
-		weight = 1.0 / len(matching_elems)
-		for m1 in matching_elems:
-			for m2 in matching_elems:
-				rows.append(m1)
-				cols.append(m2)
-				data.append(weight)
-
-	HZE = coo_matrix((data, (rows, cols)), shape=(num_elems, num_elems)).tocsc()
-	return HZE
+	"""Filter matrix that extrudes the density all the way through in the Z direction (average over each Z line)."""
+	return _createExtrudeFilter(mesh, 2)

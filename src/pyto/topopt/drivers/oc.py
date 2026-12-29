@@ -34,7 +34,7 @@ def run_topopt_ocm(to_problem):
 	dsolver = deflation.DeflationSolver()
 	if (to_params.nDOFDesired > DIRECT_SOLVER_DOF_CUTOFF):#  # Choose solver. Typically PARDISO, but DPCG for large DOF problems
 		solver = lin_solv.Solvers.DPCG
-		nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
+		nGroups =  max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup))
 		dsolver.create_deflation_groups(mesh, nGroups)
 		dsolver.create_deflation_matrix(mesh)
 

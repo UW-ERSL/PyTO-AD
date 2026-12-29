@@ -24,7 +24,7 @@ def _callables():
 @pytest.mark.parametrize("source", ["PyTOGUI.py", "PyTO_demos.py"])
 def test_gui_calls_match_current_signatures(source):
     funcs = _callables()
-    tree = ast.parse(open(os.path.join(GUI_DIR, source)).read())
+    tree = ast.parse(open(os.path.join(GUI_DIR, source), encoding="utf-8").read())
     mismatches, checked = [], 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):

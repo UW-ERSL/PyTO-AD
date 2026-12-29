@@ -49,7 +49,7 @@ def run_pareto_topopt(to_problem):
 		solver = lin_solv.Solvers.DPCG
 		# DPCG solver is used for large DOF problems
 		# Create deflation solver object
-		nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
+		nGroups =  max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup))
 		dsolver.create_deflation_groups(mesh, nGroups)
 		dsolver.create_deflation_matrix(mesh)
 

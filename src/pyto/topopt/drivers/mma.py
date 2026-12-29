@@ -37,7 +37,7 @@ def run_topopt_mma(to_problem):
     dsolver = deflation.DeflationSolver()
     if to_params.nDOFDesired > DIRECT_SOLVER_DOF_CUTOFF:
         solver = Solvers.DPCG
-        nGroups = min(dsolver.maxGroups, max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup)))
+        nGroups = max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup))
         dsolver.create_deflation_groups(mesh, nGroups)
         dsolver.create_deflation_matrix(mesh)
 

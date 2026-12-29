@@ -215,7 +215,7 @@ if __name__ == "__main__":
     dsolver = deflation.DeflationSolver()
     
     if (solver == linear_solvers.Solvers.DPCG):
-        nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*quadratic_tet_mesh.num_nodes/dsolver.dofPerGroup)))
+        nGroups =  max(dsolver.minGroups,round(3*quadratic_tet_mesh.num_nodes/dsolver.dofPerGroup))
         print('Number of deflation groups: ', nGroups)
         dsolver.create_deflation_groups(quadratic_tet_mesh, nGroups)
         dsolver.create_deflation_matrix(quadratic_tet_mesh)

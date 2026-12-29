@@ -428,6 +428,28 @@ def solve_values(
     return SparseValuesSolve.apply(values, b, indices, tuple(shape), solver_kind, solver_options)
 
 
+def assembly_pattern(edof, ndof: int):
+    """Pattern of K = sum_e L_e^T K_e L_e for the element DOF table edof (E, n): (indices, inverse), where indices
+    (2, nnz) are the unique (row, col) in row-major order (coalesced, for solve_values) and inverse[i] is the
+    position of element-matrix entry i, flattened (e, a, b) in C order at (edof[e, b], edof[e, a]), among them.
+    The same result as np.unique(keys, return_inverse=True) with about half its peak memory (np.unique keeps a
+    flattened copy, the sorted keys and the cumulative sum alive together: ~7 arrays of E n^2 int64 at once)."""
+    edof = np.asarray(edof, dtype=np.int64)
+    keys = (edof[:, None, :] * ndof + edof[:, :, None]).ravel()
+    order = np.argsort(keys)
+    keys = keys[order]                                         # sorted (the unsorted keys are freed)
+    first = np.empty(keys.size, dtype=bool)
+    first[0], first[1:] = True, keys[1:] != keys[:-1]
+    uniq = keys[first]
+    del keys
+    rank = np.cumsum(first, dtype=np.int64)
+    rank -= 1
+    del first
+    inverse = np.empty_like(rank)
+    inverse[order] = rank
+    return torch.from_numpy(np.stack([uniq // ndof, uniq % ndof])), torch.from_numpy(inverse)
+
+
 def _solver_setup(solver, solver_options, keep):
     """(solver_kind, solver_options) for the solve Functions, from a Solvers enum and the caller's options."""
     # We don't import linear_solvers here; we just look at .name if present.

@@ -61,7 +61,7 @@ def test_iterative_solve_gradcheck():
 def _dpcg_solver(mesh):
     from pyto.solve.deflation import DeflationSolver
     d = DeflationSolver()
-    d.create_deflation_groups(mesh, min(d.maxGroups, max(d.minGroups, round(3 * mesh.num_nodes / d.dofPerGroup))))
+    d.create_deflation_groups(mesh, max(d.minGroups, round(3 * mesh.num_nodes / d.dofPerGroup)))
     d.create_deflation_matrix(mesh)
     return d
 

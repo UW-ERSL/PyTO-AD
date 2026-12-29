@@ -170,5 +170,5 @@ def test_gradient_comparison_benchmark_runs(tmp_path, monkeypatch):
     root = tmp_path / "Results" / "GradientComparison_t"
     for g in ("AUTODIFF", "ANALYTICAL"):
         assert (root / "runs" / "MMA" / "HeatPlate" / f"{g}_r1" / "iterations.csv").exists()
-    text = (root / "GRADIENT_COMPARISON_t.md").read_text()
+    text = (root / "GRADIENT_COMPARISON_t.md").read_text(encoding="utf-8")
     assert "## MMA" in text and "## OC" not in text

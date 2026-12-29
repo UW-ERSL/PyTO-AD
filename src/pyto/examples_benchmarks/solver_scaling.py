@@ -16,8 +16,8 @@ Measured per iteration (instrumented from outside the library; the FE and MMA co
             (autograd backward, or the analytical sensitivities), adjoint solves, MMA update
   memory    peak resident memory of the process during the iteration (kernel high-water mark, reset each
             iteration), memory before the optimization starts, AD graph (bytes of the tensors autograd saves),
-            factor memory (PARDISO iparm / SuperLU nnz), GPU memory pool (DPCG on the GPU)
-  solver    CG iterations per solve (DPCG/PCG) and the relative residual |Ax - b|/|b| of every solve
+            factor memory (PARDISO iparm / SuperLU nnz / DPCG_MF coarse space), GPU memory pool (DPCG on the GPU)
+  solver    CG iterations per solve (DPCG/PCG/DPCG_MF) and the relative residual |Ax - b|/|b| of every solve
   results   objective, volume fraction and constraints of every iteration (iterations.csv), the first-iteration
             gradient fingerprint (all runs of one size start from the same design, so iteration 1 must agree to
             solver accuracy across solvers and gradient methods), final objective and topology image.
@@ -51,7 +51,7 @@ import time
 
 PROBLEMS = ("EdgeCantilever",)
 SOLVERS = ("PARDISO", "DPCG", "DPCG_GPU")
-ALL_SOLVERS = ("PARDISO", "SPSOLVE", "DPCG", "DPCG_GPU", "PCG")   # report order; a results folder may hold any of them
+ALL_SOLVERS = ("PARDISO", "SPSOLVE", "DPCG", "DPCG_GPU", "PCG", "DPCG_MF")   # report order; a results folder may hold any of them
 GRADIENTS = ("AUTODIFF", "ANALYTICAL")
 DOFS = (25000, 50000, 100000, 250000, 500000, 1000000)
 MIN_ITERATIONS = 3          # fewer iterations than this within the time limit: the solver's limit is reached
@@ -145,6 +145,7 @@ def _child(cfg):
     import scipy.sparse.linalg as spla
     import pyto.autodiff.sparse_solve as ss
     import pyto.solve.deflation as deflation
+    import pyto.solve.matrix_free as matrix_free
     import pyto.topopt.drivers.mma as mma
     from pyto.examples_benchmarks.topopt_structural_benchmarks import StructuralTOExamples, getStructuralTOProblem
     from pyto.physics.structural import hex_structural_fea
@@ -179,8 +180,8 @@ def _child(cfg):
     mesh, mat_prop, bc, elem_body_force, to_params = getStructuralTOProblem(problem, nDOFDesired=cfg["ndof_desired"])
     dsolver = deflation.DeflationSolver(use_gpu=gpu)
     t_mesh = time.perf_counter() - t0
-    if solver == Solvers.DPCG:
-        nGroups = min(dsolver.maxGroups, max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup)))
+    if solver in (Solvers.DPCG, Solvers.DPCG_MF):            # DPCG_MF: the same W as DPCG
+        nGroups = max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup))
         dsolver.create_deflation_groups(mesh, nGroups)
         dsolver.create_deflation_matrix(mesh)
     fe = hex_structural_fea.HexStructuralFEA(mesh=mesh, mat_prop=mat_prop, bc=bc, solver=solver, dsolver=dsolver,
@@ -249,6 +250,8 @@ def _child(cfg):
         dt = time.perf_counter() - t
         if solver == Solvers.DPCG:
             its = getattr(dsolver, "last_iterations", None)
+        elif solver == Solvers.DPCG_MF:
+            its = obj.last_iterations
         else:
             its = acc.get("_cg_last")
         A = pending.pop("A", None) if not adjoint else None
@@ -292,7 +295,7 @@ def _child(cfg):
 
         cls.solve, cls.solve_transpose = solve_w, solve_t_w
 
-    for cls in (ss._LUFactors, ss._PardisoSolve, ss._IterativeSolve, ss._DirectEachTime):
+    for cls in (ss._LUFactors, ss._PardisoSolve, ss._IterativeSolve, ss._DirectEachTime, matrix_free.DeflatedFactorization):
         wrap_class(cls)
 
     factorize_orig = ss._factorize
@@ -311,6 +314,19 @@ def _child(cfg):
         return obj
 
     ss._factorize = factorize_w
+
+    setup_orig = matrix_free.setup
+
+    def setup_w(fe_, w):                                       # DPCG_MF: operator + coarse space
+        t = time.perf_counter()
+        obj = setup_orig(fe_, w)
+        acc["factor_s"] += time.perf_counter() - t
+        prod = getattr(fe_, "_deflation_product", None)        # (A W)^T, factors of E and the A W pattern
+        acc["factor_bytes"] = obj.nbytes() + (prod.nbytes() if prod is not None else 0)
+        pending["A"] = obj.A
+        return obj
+
+    matrix_free.setup = setup_w
     fe_solve_orig = fe.solve
 
     def fe_solve_w(*a, **k):
@@ -614,7 +630,7 @@ def _plots(root, rows, problem):
     sel = [r for r in rows if r["problem"] == problem and _f(r["dofs"]) and _f(r["s_per_iter"])]
     if not sel:
         return None
-    colors = dict(zip(ALL_SOLVERS, ("tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple")))
+    colors = dict(zip(ALL_SOLVERS, ("tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple", "tab:cyan")))
     fig, ax = plt.subplots(2, 2, figsize=(12, 9))
     for solver in ALL_SOLVERS:
         for grad, ls, mk in (("AUTODIFF", "-", "o"), ("ANALYTICAL", "--", "s")):

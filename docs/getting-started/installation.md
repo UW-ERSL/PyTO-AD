@@ -179,7 +179,8 @@ Every FE solver takes a `solver=` argument from `pyto.solve.solvers.Solvers`.
 | `PARDISO` | Default; fastest direct solver (Intel MKL). Not on macOS. |
 | `SPSOLVE` | SciPy direct solver; works everywhere. Use it on macOS or if PARDISO is missing. |
 | `PETSC` | PETSc solvers, if `petsc4py` is installed. |
-| `DPCG` | Deflated preconditioned conjugate gradients, for large problems (the benchmarks use it above 100 000 dofs). Needs a `DeflationSolver` with its deflation matrix built for the mesh (`build_benchmark` does this); without one it runs as plain Jacobi PCG. |
+| `DPCG` | Deflated preconditioned conjugate gradients, for large problems (the benchmarks use it above 100 000 dofs). Needs a `DeflationSolver` with its deflation matrix built for the mesh (`build_benchmark` does this); without one it runs as plain Jacobi PCG. One deflation group per ~800 dofs (`dofPerGroup`, at least 10 groups); the coarse matrix is factorized by PARDISO (`coarse_solver = "superlu"`, or SuperLU where PARDISO is missing). `DeflationSolver(use_gpu=True)` runs the CG loop on the GPU (CuPy). |
+| `DPCG_MF` | DPCG without assembling the stiffness matrix: products with K are formed element by element, so memory stays low on large hex meshes. On the GPU with `DeflationSolver(use_gpu=True)`. |
 | `PCG` | Jacobi-preconditioned conjugate gradients. |
 | `SPLU` | the same as `SPSOLVE` during optimization. |
 | `PYAMG` | analysis only; during **optimization** PyTO warns and falls back to `SPSOLVE`. |

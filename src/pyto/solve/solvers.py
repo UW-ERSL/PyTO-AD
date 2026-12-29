@@ -18,3 +18,4 @@ class Solvers(enum.Enum):
     PARDISO = enum.auto()
     SPLU = enum.auto()
     PETSC = enum.auto()
+    DPCG_MF = enum.auto()    # DPCG with K never assembled (pyto.solve.matrix_free, Yadav & Suresh 2014); hex; GPU with DeflationSolver(use_gpu=True)

@@ -2,6 +2,7 @@
 import enum
 import numpy as np
 from pyto.topopt.filters import *
+from pyto.topopt.filters import FilterChain, _createExtrudeFilter
 import matplotlib.pyplot as plt
 import pyto.solve.numpy_backend as lin_solv
 import pyto.core.hex_mesher as hex_mesher
@@ -160,35 +161,29 @@ def find_elements_with_fixedDOF(mesh, bc,nDOFPerNode ) -> np.ndarray:
 
 
 def createFilters(fe_solver: hex_structural_fea.HexStructuralFEA,to_params):
-	# Create  filters
-	H, Hs = createSmoothingFilter(fe_solver.mesh, rel_filter_radius=to_params.RelativeFilterRadius)
-	# Accumulate all other filters
+	"""Density filter H and its row sums Hs: smoothing, then each symmetry / extrusion filter that to_params asks for.
+	With smoothing only, H is the scipy matrix. Otherwise H is a FilterChain of the factors, applied one after another
+	(2026-12-15): multiplying them out made a z-extruded H ~9 x (layers) entries per row (~29 GB with its torch copies at
+	4.12M DOF), and the extrusions themselves enter as two thin factors each (P^T, W P)."""
+	mesh = fe_solver.mesh
+	H, Hs = createSmoothingFilter(mesh, rel_filter_radius=to_params.RelativeFilterRadius)
+	factors = [H]
 	if to_params.XSymmetry:
-		HX = createXSymmetryFilter(fe_solver.mesh)
-		H = H*HX
+		factors.append(createXSymmetryFilter(mesh))
 	if to_params.YSymmetry:
-		HY = createYSymmetryFilter(fe_solver.mesh)
-		H = H*HY
+		factors.append(createYSymmetryFilter(mesh))
 	if to_params.ZSymmetry:
-		HZ = createZSymmetryFilter(fe_solver.mesh)
-		H = H*HZ
+		factors.append(createZSymmetryFilter(mesh))
 	if to_params.XAxisAngularSymmetry > 0:
-		HAAX = createXAngularSymmetryFilter(fe_solver.mesh, to_params.XAxisAngularSymmetry)
-		H = H*HAAX
+		factors.append(createXAngularSymmetryFilter(mesh, to_params.XAxisAngularSymmetry))
 	if to_params.YAxisAngularSymmetry > 0:
-		HAAY = createYAngularSymmetryFilter(fe_solver.mesh, to_params.YAxisAngularSymmetry)
-		H = H*HAAY
-	if to_params.ZAxisAngularSymmetry >	0:
-		HAZ = createZAngularSymmetryFilter(fe_solver.mesh, to_params.ZAxisAngularSymmetry)
-		H = H*HAZ
-	if (to_params.ExtrudeY):
-		HEY = createYExtrudeFilter(fe_solver.mesh)
-		H = H*HEY
-	if (to_params.ExtrudeX):
-		HEX = createXExtrudeFilter(fe_solver.mesh)
-		H = H*HEX
-	if (to_params.ExtrudeZ):
-		HEZ = createZExtrudeFilter(fe_solver.mesh)
-		H = H*HEZ
-	Hs = np.array(H.sum(1)).squeeze()
-	return H, Hs
+		factors.append(createYAngularSymmetryFilter(mesh, to_params.YAxisAngularSymmetry))
+	if to_params.ZAxisAngularSymmetry > 0:
+		factors.append(createZAngularSymmetryFilter(mesh, to_params.ZAxisAngularSymmetry))
+	for flag, axis in ((to_params.ExtrudeY, 1), (to_params.ExtrudeX, 0), (to_params.ExtrudeZ, 2)):   # order as before
+		if flag:
+			factors += _createExtrudeFilter(mesh, axis, factored=True)
+	if len(factors) == 1:
+		return H, Hs
+	H = FilterChain(factors)
+	return H, np.asarray(H @ np.ones(mesh.num_elems)).ravel()

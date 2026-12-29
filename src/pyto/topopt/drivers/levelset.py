@@ -68,7 +68,7 @@ def run_topopt_levelset(to_problem):
 	dsolver = deflation.DeflationSolver()
 	# initialize the fe solver 
 	if (solver == lin_solv.Solvers.DPCG):
-		nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
+		nGroups =  max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup))
 		dsolver.create_deflation_groups(mesh, nGroups)
 		dsolver.create_delfation_matrix(mesh)
 

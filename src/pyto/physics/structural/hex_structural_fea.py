@@ -2,6 +2,7 @@
 
 from pyto.autodiff.material_model import *
 from pyto.autodiff.material_model import _EVOID_RELATIVE, _PNORM_EXPONENT
+import functools
 import numpy as np
 import os
 import time
@@ -73,26 +74,7 @@ class HexStructuralFEA:
     if not hasattr(mesh, "edofMatStructural"):
       mesh.createEdofMatStructural()
     mesh.edofMat = mesh.edofMatStructural
-
-    self.node_idx = np.stack((
-            np.kron(self.mesh.edofMat, np.ones((24, 1))).flatten(),
-            np.kron(self.mesh.edofMat, np.ones((1, 24))).flatten())
-            ).T.astype(int)
-    
-    ndof = bc.num_dofs
-    node_idx_np = self.node_idx.astype(np.int64)
-    rows_np = node_idx_np[:, 0]
-    cols_np = node_idx_np[:, 1]
-    keys = rows_np * ndof + cols_np                         # linearize (row,col)
-
-    # unique keys + inverse mapping back to each duplicate
-    uniq_keys, inv = np.unique(keys, return_inverse=True)
-    uniq_rows = (uniq_keys // ndof).astype(np.int64)
-    uniq_cols = (uniq_keys %  ndof).astype(np.int64)
-
-    self._unique_indices   = torch.from_numpy(np.stack([uniq_rows, uniq_cols], axis=0))
-    self._scatter_inverse  = torch.from_numpy(inv.astype(np.int64))
-    self._n_unique             = self._unique_indices.shape[1]
+    # the assembly pattern (_pattern, node_idx) is built on first use: matrix-free solves never need it
     self.elem_body_force = elem_body_force
 
     self._bc_force_torch = torch.tensor(self.bc.force, dtype=torch.float64)
@@ -105,21 +87,6 @@ class HexStructuralFEA:
     else:
         self._elem_body_force_torch = None
         self._elem_to_node_map_torch = None
-    self._spring_K = None
-    self._spring_pos = None
-    if getattr(self.mesh, "externalSprings", None):
-        ks, dofs = zip(*self.mesh.externalSprings)
-        # a spring adds k to its dof's diagonal entry, which the pattern already stores: find those positions once,
-        # so each solve adds the values in place and K keeps its (coalesced) pattern
-        d = np.asarray(dofs, dtype=np.int64)
-        pos = np.searchsorted(uniq_keys, d * ndof + d)
-        if np.all(pos < len(uniq_keys)) and np.array_equal(uniq_keys[np.minimum(pos, len(uniq_keys) - 1)], d * ndof + d):
-            self._spring_pos = (torch.from_numpy(pos), torch.tensor(ks, dtype=torch.float64))
-        else:                                                   # not on the pattern's diagonal: add them as a matrix
-            spring_idx  = torch.tensor([dofs, dofs], dtype=torch.long)
-            spring_vals = torch.tensor(ks, dtype=torch.float64)
-            self._spring_K = (spring_idx, spring_vals)  # store raw parts
-
     #default camera position
     view_distance = 2.5 * self.mesh.bbox.diag_length
     offset = 0.2 * view_distance  # Offset for object position
@@ -131,6 +98,33 @@ class HexStructuralFEA:
     self.plotter = HexFEAPlotter(mesh)
 
 #################################################################
+  @functools.cached_property
+  def _pattern(self):
+    """(indices, inverse, spring_pos, spring_K) of the assembled K (torch_spsolve.assembly_pattern), built on the
+    first assembly: matrix-free solves never need it (2.7 GB kept, 4.5 GB peak per million DOF).
+    A spring adds k to its dof's diagonal entry, which the pattern already stores: spring_pos are those positions,
+    so each solve adds the values in place and K keeps its (coalesced) pattern; springs off the pattern
+    (spring_K: (indices, values)) are added as a matrix."""
+    ndof = self.bc.num_dofs
+    indices, inverse = torch_spsolve.assembly_pattern(self.mesh.edofMatStructural, ndof)
+    spring_pos = spring_K = None
+    if getattr(self.mesh, "externalSprings", None):
+      ks, dofs = zip(*self.mesh.externalSprings)
+      uniq_keys = (indices[0] * ndof + indices[1]).numpy()
+      d = np.asarray(dofs, dtype=np.int64)
+      pos = np.searchsorted(uniq_keys, d * ndof + d)
+      if np.all(pos < len(uniq_keys)) and np.array_equal(uniq_keys[np.minimum(pos, len(uniq_keys) - 1)], d * ndof + d):
+        spring_pos = (torch.from_numpy(pos), torch.tensor(ks, dtype=torch.float64))
+      else:
+        spring_K = (torch.tensor([dofs, dofs], dtype=torch.long), torch.tensor(ks, dtype=torch.float64))
+    return indices, inverse, spring_pos, spring_K
+
+  @functools.cached_property
+  def node_idx(self):
+    """(row, col) of every element-matrix entry, flattened (e, a, b) in C order: (edof[e, b], edof[e, a])."""
+    e = np.asarray(self.mesh.edofMatStructural, dtype=np.int64)
+    return np.stack((np.tile(e, (1, e.shape[1])).ravel(), np.repeat(e, e.shape[1], axis=1).ravel()), axis=1)
+
   def _solver_options(self):
     """Options for the differentiable solve: the deflation solver and tolerance for DPCG/PCG."""
     return {"dsolver": getattr(self, "dsolver", None), "rtol": self.kwargs.get("rtol", 1e-8),
@@ -194,35 +188,9 @@ class HexStructuralFEA:
 
       # 0) material scaling
       elem_material_scaling = get_structural_material_model_scaling_torch(x, material_model)
+      self._elem_scaling = elem_material_scaling   # K u without K for matrix-free solves (matrix_free.stiffness_times_torch)
 
-      # 1) element stiffness scaling (einsum) -> vals
-      elem_stiff_mtrx = torch.einsum("mij,m->mij", self.elem_stiff_torch, elem_material_scaling)
-      vals = elem_stiff_mtrx.reshape(-1)
-
-      # 2) build global COO (indices) + coalesce
-
-      agg_vals   = torch.zeros(self._n_unique, dtype=dtype, device=device)
-      agg_vals.index_add_(0, self._scatter_inverse, vals)         # sum duplicates once
-      if self._spring_pos is not None:                            # external springs, on stored diagonal entries
-          spring_pos, spring_k = self._spring_pos
-          agg_vals = agg_vals.index_add(0, spring_pos.to(device), spring_k.to(device=device, dtype=dtype))
-
-      # the index list is np.unique of row*ndof+col: unique and in coalesced order, so later coalesce() calls
-      # (Dirichlet BC, solve) need not sort the ~25 entries per DOF again
-      self.stiff_mtrx = torch.sparse_coo_tensor(
-          self._unique_indices, agg_vals, (ndof, ndof), device=device, dtype=dtype, is_coalesced=True
-      )
-      # 3) external springs off the pattern's diagonal (none in the benchmarks), precomputed once in __init__
-      if self._spring_K is not None:
-          spring_idx, spring_vals = self._spring_K
-          spring_K = torch.sparse_coo_tensor(
-              spring_idx.to(device), spring_vals.to(device=device, dtype=dtype),
-              (ndof, ndof), device=device, dtype=dtype
-          ).coalesce()
-          self.stiff_mtrx = (self.stiff_mtrx + spring_K).coalesce()
-
-
-      # 4) assemble force vector (incl. body forces)
+      # 1) force vector (incl. body forces)
       f = self._bc_force_torch
 
       if self._elem_body_force_torch is not None:
@@ -240,27 +208,58 @@ class HexStructuralFEA:
       self.elem_thermal_strain = elem_thermal_strain
       self.total_force = f
 
+      if self.solver.name == "DPCG_MF":   # matrix-free: K is never assembled (pyto.solve.matrix_free)
+          from pyto.solve import matrix_free
+          u = matrix_free.solve(self, elem_material_scaling, f, keep=self._last_solve)
+          return self._finish(u)
+
+      # 2) element stiffness scaling (einsum) -> vals
+      elem_stiff_mtrx = torch.einsum("mij,m->mij", self.elem_stiff_torch, elem_material_scaling)
+      vals = elem_stiff_mtrx.reshape(-1)
+
+      # 3) build global COO (indices) + coalesce
+
+      indices, inverse, spring_pos, spring_K = self._pattern
+      agg_vals   = torch.zeros(indices.shape[1], dtype=dtype, device=device)
+      agg_vals.index_add_(0, inverse, vals)                       # sum duplicates once
+      if spring_pos is not None:                                  # external springs, on stored diagonal entries
+          spring_pos, spring_k = spring_pos
+          agg_vals = agg_vals.index_add(0, spring_pos.to(device), spring_k.to(device=device, dtype=dtype))
+
+      # the index list is the unique row*ndof+col, sorted: in coalesced order, so later coalesce() calls
+      # (Dirichlet BC, solve) need not sort the ~25 entries per DOF again
+      self.stiff_mtrx = torch.sparse_coo_tensor(
+          indices, agg_vals, (ndof, ndof), device=device, dtype=dtype, is_coalesced=True
+      )
+      # 4) external springs off the pattern's diagonal (none in the benchmarks), precomputed once in _pattern
+      if spring_K is not None:
+          spring_idx, spring_vals = spring_K
+          spring_K = torch.sparse_coo_tensor(
+              spring_idx.to(device), spring_vals.to(device=device, dtype=dtype),
+              (ndof, ndof), device=device, dtype=dtype
+          ).coalesce()
+          self.stiff_mtrx = (self.stiff_mtrx + spring_K).coalesce()
 
       # 5) apply Dirichlet BCs and 6) linear solve. On the stored values when the pattern allows: the autograd graph
       # then holds no sparse tensor, whose backward re-sorts the gradient w.r.t. K on every solve (sparse_mask)
       self._last_solve = {}
-      bc_values = None if self._spring_K is not None else apply_dirichlet_bc_values(
-          self._unique_indices, agg_vals, f, self.bc)
+      bc_values = None if spring_K is not None else apply_dirichlet_bc_values(
+          indices, agg_vals, f, self.bc)
       if bc_values is not None:
           K_vals, f_bc = bc_values
-          u = solve_values(self._unique_indices, K_vals, (ndof, ndof), f_bc, solver=self.solver,
+          u = solve_values(indices, K_vals, (ndof, ndof), f_bc, solver=self.solver,
                            solver_options=self._solver_options(), keep=self._last_solve)  # (ndof,)
       else:
           K_bc, f_bc = apply_dirichlet_bc_torch(self.stiff_mtrx, f, self.bc)
           u = sparse_spsolve(K_bc, f_bc, solver=self.solver, solver_options=self._solver_options(),
                              keep=self._last_solve)  # (ndof,)
+      return self._finish(u)
 
+  def _finish(self, u):
       # 7) post (deformation magnitudes)
       self.sol = u
       self.deformation = torch.sqrt(u[0::3]**2 + u[1::3]**2 + u[2::3]**2)
       self.max_deformation = self.deformation.detach().max().item()
-
-
       return u
 
 
@@ -866,7 +865,7 @@ if __name__ == "__main__":
   dsolver = deflation.DeflationSolver()
 
   if (solver == linear_solvers.Solvers.DPCG):
-    nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
+    nGroups =  max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup))
     dsolver.create_deflation_groups(mesh, nGroups)
     dsolver.create_deflation_matrix(mesh)
     dsolver.W = dsolver.W[bc.free_dofs, :]

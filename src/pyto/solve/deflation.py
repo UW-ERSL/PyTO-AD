@@ -34,6 +34,18 @@ _Array: TypeAlias = Union[spy_sprs.coo_matrix,
 													np.ndarray]
 
 
+def _nearest_valid_group(groupCenter, small_groups, valid_groups, block=1 << 24):
+	"""Position in valid_groups of the nearest valid group center to each small group's center (argmin of the
+	Euclidean distance, first index on ties). In blocks of small groups (<= block floats, 128 MB; all at once took
+	2.56 GB for 4,000 x 10,000 groups, 2026-12-15).
+	"""
+	small = groupCenter[small_groups][:, np.newaxis, :]
+	valid = groupCenter[valid_groups][np.newaxis, :, :]
+	step = max(1, block // (3 * len(valid_groups)))
+	return np.concatenate([np.argmin(np.linalg.norm(small[i:i + step] - valid, axis=2), axis=1)
+	                       for i in range(0, len(small), step)])
+
+
 class DeflationSolver:
 	"""Deflation-based solver for large linear systems.
 	
@@ -53,12 +65,15 @@ class DeflationSolver:
 	def __init__(self, minNodesPerGroup: int = 15,use_gpu: bool = False):	
 		"""Initialize the deflation solver with default parameters."""
 		self.minNodesPerGroup = minNodesPerGroup
-		self.maxGroups = 2000
 		self.minGroups = 10
-		self.dofPerGroup = 500
+		# groups = max(minGroups, nDOF / dofPerGroup), no upper cap (2026-12-29; was 500 DOF per group, at most 2,000
+		# groups). ~800 DOF per group in the z-extruded EdgeCantilever runs at 1.06M and 4.12M DOF (DPCG_MF, PARDISO
+		# coarse); groups past the old cap cut the CG iterations at 2-8M DOF (EdgeCantilever group probe, 2026-12-12).
+		self.dofPerGroup = 800
 		self.use_gpu = use_gpu
 		if cp is None:
 			self.use_gpu = False
+		self.coarse_solver = "pardiso"   # factor of the coarse matrix E: "pardiso" or "superlu" (see _coarse_space)
 
 	def setPseudoDensity(self,rho):
 		"""Set pseudo-density values for topology optimization.
@@ -80,7 +95,6 @@ class DeflationSolver:
 			int: Recommended number of deflation groups	"""
 		
 		nGroupsRecommended = int(nDOF / self.dofPerGroup)
-		nGroupsRecommended = min(nGroupsRecommended, self.maxGroups)	
 		nGroupsRecommended = max(nGroupsRecommended, self.minGroups)
 		return nGroupsRecommended
 
@@ -180,13 +194,8 @@ class DeflationSolver:
 			valid_groups = np.where(groupCount >= self.minNodesPerGroup)[0]
 
 			if len(small_groups) > 0:
-				# Compute distances between all small groups and valid groups at once
-				small_centers = groupCenter[small_groups][:, np.newaxis, :]  # Shape: (n_small, 1, 3)
-				valid_centers = groupCenter[valid_groups][np.newaxis, :, :]  # Shape: (1, n_valid, 3)
-				distances = np.linalg.norm(small_centers - valid_centers, axis=2)  # Shape: (n_small, n_valid)
-				
 				# Find closest valid group for each small group
-				closest_valid_indices = valid_groups[np.argmin(distances, axis=1)]
+				closest_valid_indices = valid_groups[_nearest_valid_group(groupCenter, small_groups, valid_groups)]
 				
 				# Update group mapping
 				groupMapping[small_groups] = groupMapping[closest_valid_indices]
@@ -332,13 +341,8 @@ class DeflationSolver:
 			valid_groups = np.where(groupCount >= self.minNodesPerGroup)[0]
 
 			if len(small_groups) > 0:
-				# Compute distances between all small groups and valid groups at once
-				small_centers = groupCenter[small_groups][:, np.newaxis, :]  # Shape: (n_small, 1, 3)
-				valid_centers = groupCenter[valid_groups][np.newaxis, :, :]  # Shape: (1, n_valid, 3)
-				distances = np.linalg.norm(small_centers - valid_centers, axis=2)  # Shape: (n_small, n_valid)
-				
 				# Find closest valid group for each small group
-				closest_valid_indices = valid_groups[np.argmin(distances, axis=1)]
+				closest_valid_indices = valid_groups[_nearest_valid_group(groupCenter, small_groups, valid_groups)]
 				
 				# Update group mapping
 				groupMapping[small_groups] = groupMapping[closest_valid_indices]
@@ -501,24 +505,32 @@ class DeflationSolver:
 		else:
 			return self.deflatedPCG_CPU(K, f, W, M, rtol, maxIters, verbose, coarse)
 
-	def _coarse_space(self, K, W):
-		"""(KW)^T and a solver for the coarse matrix E = W^T K W.
+	def _coarse_space(self, K, W, KW=None):
+		"""(KW)^T and a solver for the coarse matrix E = W^T K W. KW: the product K W when the caller has it
+		(DPCG_MF builds it element by element, pyto.solve.matrix_free.DeflationProduct); K is not used then.
 
 		E couples each group only with its neighbours (3 rigid-body modes per group), so it is kept sparse and
-		factorized once by SuperLU; every CG iteration then does a sparse triangular solve. At 318k dofs (3,672
-		coarse modes, 422k nonzeros) that takes 1 ms against 12 ms for the dense Cholesky solve used before.
-		SuperLU runs in symmetric mode (symmetric ordering, no pivoting; E is SPD), so the solve stays symmetric like
-		a Cholesky solve: with SuperLU's default row pivoting the solve was accurate (residual 1e-11) but not
-		symmetric, and CG diverged for a design whose E had condition number 3e11.
-		SuperLU is single-threaded: calling PARDISO here, as before that, put MKL's OpenMP threads inside the CG loop
-		next to NumPy's OpenBLAS threads, the two runtimes kept busy-waiting for each other's cores, and an iteration
-		took ~65 ms instead of ~15 ms at 109k dofs. K is symmetric, so W^T K z = (KW)^T z, which saves one product
-		with K per iteration.
+		factorized once; every CG iteration then does a sparse triangular solve. At 318k dofs (3,672 coarse modes,
+		422k nonzeros) that takes 1 ms against 12 ms for the dense Cholesky solve used before.
+		self.coarse_solver = "pardiso" (default): PARDISO Cholesky (sparse_solve._PardisoFactors). On the z-extruded
+		EdgeCantilever at 4.12M dofs (5,202 groups) it factorizes E in 1.7 s against 10.5 s for SuperLU and solves in
+		40 ms against 57 ms, ~22 min less over a 131-step optimization on the CPU and on the GPU; at 1.06M dofs
+		(1,210 groups) the two are within 3 %. "superlu", or no pypardiso (macOS): SuperLU in symmetric mode
+		(symmetric ordering, no pivoting; E is SPD), so the solve stays symmetric like a Cholesky solve: with
+		SuperLU's default row pivoting the solve was accurate (residual 1e-11) but not symmetric, and CG diverged
+		for a design whose E had condition number 3e11.
+		PARDISO was used here once before SuperLU and then made an iteration ~65 ms instead of ~15 ms at 109k dofs:
+		MKL's OpenMP threads and NumPy's OpenBLAS threads busy-waited for each other's cores. OpenBLAS has run on
+		one thread since (pyto/__init__.py). K is symmetric, so W^T K z = (KW)^T z, which saves one product with K
+		per iteration.
 		"""
-		KW = (K @ W).tocsr()
+		KW = (K @ W).tocsr() if KW is None else KW.tocsr()
 		KWT = KW.transpose().tocsr()
 		E = W.transpose() @ KW
 		E = (E + E.transpose()) / 2 + 1e-10 * spy_sprs.identity(E.shape[0])   # 1e-10: numerical stability (as before)
+		from pyto.autodiff.sparse_solve import _PardisoFactors, pypardiso
+		if self.coarse_solver == "pardiso" and pypardiso is not None:
+			return KWT, _PardisoFactors(E.tocsr(), symmetric=True).solve
 		coarse_solve = spy_sparse_linalg.splu(E.tocsc(), permc_spec="MMD_AT_PLUS_A", diag_pivot_thresh=0.0,
 		                                      options={"SymmetricMode": True}).solve
 		return KWT, coarse_solve
@@ -583,14 +595,15 @@ class DeflationSolver:
 									verbose=False,
 									coarse=None):
 		"""deflatedPCG_CPU with the vectors and the products with K, W, (KW)^T and M on the GPU (CuPy). The small
-		coarse solve stays on the CPU (one vector of 3 x groups values each way per iteration)."""
+		coarse solve stays on the CPU (one vector of 3 x groups values each way per iteration). K: SciPy sparse, or
+		an operator whose @ already takes CuPy vectors (DPCG_MF: matrix_free.ElementOperator.cuda())."""
 		KWT, coarse_solve = coarse if coarse is not None else self._coarse_space(K, W)
 		f_norm = np.linalg.norm(f)
 		self.last_iterations = 0
 		if f_norm == 0.0:
 			return np.zeros_like(f)
 
-		K_gpu = cp.sparse.csr_matrix(K)
+		K_gpu = cp.sparse.csr_matrix(K) if spy_sprs.issparse(K) else K
 		W_gpu = cp.sparse.csr_matrix(W)
 		KWT_gpu = cp.sparse.csr_matrix(KWT)
 		M_gpu = cp.sparse.csr_matrix(M)

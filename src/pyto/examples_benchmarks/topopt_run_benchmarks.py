@@ -130,7 +130,7 @@ def build_benchmark(to_problem, solver=None):
 	if solver is None:
 		solver = lin_solv.Solvers.PARDISO if to_params.nDOFDesired <= DIRECT_SOLVER_DOF_CUTOFF else lin_solv.Solvers.DPCG
 	if solver == lin_solv.Solvers.DPCG:  # DPCG for large DOF problems
-		nGroups = min(dsolver.maxGroups, max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup)))
+		nGroups = max(dsolver.minGroups, round(3 * mesh.num_nodes / dsolver.dofPerGroup))
 		dsolver.create_deflation_groups(mesh, nGroups)
 		dsolver.create_deflation_matrix(mesh)
 

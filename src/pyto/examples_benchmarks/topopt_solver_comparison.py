@@ -54,7 +54,7 @@ for dofDesired in dofs:
 		continueMeshing = True
 		startTime = time.time()
 		if (linearSolver == lin_solv.Solvers.DPCG):
-			nGroups =  min(dsolver.maxGroups,max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup)))
+			nGroups =  max(dsolver.minGroups,round(3*mesh.num_nodes/dsolver.dofPerGroup))
 			dsolver.create_deflation_groups(mesh, nGroups)
 			dsolver.create_deflation_matrix(mesh)
 

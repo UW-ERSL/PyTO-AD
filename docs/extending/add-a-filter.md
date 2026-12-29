@@ -3,11 +3,11 @@
 This recipe adds a new filter to the design chain: a smoothing rule, a symmetry or pattern, a manufacturing restriction, or a nonlinear projection. It is for developers adding design-space rules.
 
 ## How filters work in PyTO
-Linear filters are **sparse matrices** acting on the element densities. `createFilters(fe_solver, to_params)` in `topopt/common.py` builds the density filter and multiplies the enabled manufacturing filters into it:
+Linear filters are **sparse matrices** acting on the element densities. `createFilters(fe_solver, to_params)` in `topopt/common.py` builds the density filter as the product of the smoothing filter and the enabled manufacturing filters:
 
 $$\mathbf{H} = \mathbf{H}_{smooth}\,\mathbf{H}_{sym,x}\,\mathbf{H}_{sym,y}\cdots\mathbf{H}_{extrude}, \qquad x^{phys}_i = \frac{(\mathbf{H}\mathbf{x})_i}{\sum_j H_{ij}}$$
 
-So each filter is applied to the design before the smoothing.
+So each filter is applied to the design before the smoothing. With manufacturing filters on, `H` is a `FilterChain` (`topopt/filters.py`): it keeps the factors and applies them one after another, because the multiplied-out product can be far larger (an extrusion couples each element with its whole line of elements). With smoothing alone, `H` is the SciPy sparse matrix.
 
 How each method uses `H`:
 
@@ -56,9 +56,9 @@ XPeriodicCells: int = 0 # repeat the design this many times along x (0 = off)
 In `topopt/common.py`, next to the other filters:
 ```python
 if to_params.XPeriodicCells > 1:
-    H = H * createXPeriodicFilter(fe_solver.mesh, to_params.XPeriodicCells)
+    factors.append(createXPeriodicFilter(mesh, to_params.XPeriodicCells))
 ```
-(`Hs` is recomputed from `H` at the end of the function.) All four methods now use it.
+(`Hs` is computed from the factors at the end of the function.) All four methods now use it.
 
 ## Step 4: expose it (optional)
 - **Specs:** a field in `ManufacturingSpec` (`topopt/spec.py`), a line in `compile_spec` that sets the `TOParams` field, and the reverse in `spec_from_to_params`. Add a check in `validate` if some values are invalid.

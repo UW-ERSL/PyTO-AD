@@ -1,6 +1,7 @@
 """Thermal Finite Element Analysis."""
 
 import time
+import functools
 import numpy as np
 import pyto.solve.numpy_backend as lin_sol
 import pyto.physics.hex_element_stiffness as elem_stiff
@@ -62,27 +63,7 @@ class HexThermalFEA:
       mesh.createEdofMatThermal()
     mesh.edofMat = mesh.edofMatThermal
 
-    self.node_idx = np.stack((
-                      np.kron(self.mesh.edofMatThermal, np.ones((8, 1))).flatten(),
-                      np.kron(self.mesh.edofMatThermal, np.ones((1, 8))).flatten())
-                      ).T.astype(int)
-
-    # Precomputed sparse-assembly indices (constant across solves), same
-    # dedup-and-scatter pattern as HexStructuralFEA.__init__.
-    ndof = bc.num_dofs
-    node_idx_np = self.node_idx.astype(np.int64)
-    rows_np = node_idx_np[:, 0]
-    cols_np = node_idx_np[:, 1]
-    keys = rows_np * ndof + cols_np
-
-    uniq_keys, inv = np.unique(keys, return_inverse=True)
-    uniq_rows = (uniq_keys // ndof).astype(np.int64)
-    uniq_cols = (uniq_keys %  ndof).astype(np.int64)
-
-    self._unique_indices  = torch.from_numpy(np.stack([uniq_rows, uniq_cols], axis=0))
-    self._scatter_inverse = torch.from_numpy(inv.astype(np.int64))
-    self._n_unique        = self._unique_indices.shape[1]
-
+    # the assembly pattern (_pattern, node_idx) is built on first use: matrix-free solves never need it
     self.elem_body_force = elem_body_force
     self._bc_force_torch = torch.tensor(self.bc.force, dtype=torch.float64)
 
@@ -106,6 +87,18 @@ class HexThermalFEA:
       self.elem_stiff = np.expand_dims(
         elem_stiff.hex8_stiffness_matrix_thermal(mat_prop.thermal_conductivity, self.mesh.elem_size), axis=0)   
 #################################################################
+  @functools.cached_property
+  def _pattern(self):
+    """(indices, inverse) of the assembled K (torch_spsolve.assembly_pattern), built on the first assembly:
+    matrix-free solves never need it."""
+    return torch_spsolve.assembly_pattern(self.mesh.edofMatThermal, self.bc.num_dofs)
+
+  @functools.cached_property
+  def node_idx(self):
+    """(row, col) of every element-matrix entry, flattened (e, a, b) in C order: (edof[e, b], edof[e, a])."""
+    e = np.asarray(self.mesh.edofMatThermal, dtype=np.int64)
+    return np.stack((np.tile(e, (1, e.shape[1])).ravel(), np.repeat(e, e.shape[1], axis=1).ravel()), axis=1)
+
   def _solver_options(self):
     """Options for the differentiable solve: the deflation solver and tolerance for DPCG/PCG."""
     return {"dsolver": getattr(self, "dsolver", None), "rtol": self.kwargs.get("rtol", 1e-8),
@@ -152,25 +145,32 @@ class HexThermalFEA:
 
     elem_material_scaling = get_thermal_material_model_scaling_torch(
         x, material_model, self.conductivity_penalty, self.conductivity_void_ratio)
+    self._elem_scaling = elem_material_scaling   # K u without K for matrix-free solves (matrix_free.stiffness_times_torch)
+
+    if self.solver.name == "DPCG_MF":   # matrix-free: K is never assembled (pyto.solve.matrix_free)
+      from pyto.solve import matrix_free
+      self.sol = matrix_free.solve(self, elem_material_scaling, self._bc_force_torch, keep=self._last_solve)
+      return self.sol
 
     elem_stiff_mtrx = torch.einsum("mij,m->mij", self.elem_stiff_torch, elem_material_scaling)
     vals = elem_stiff_mtrx.reshape(-1)
 
-    agg_vals = torch.zeros(self._n_unique, dtype=dtype, device=device)
-    agg_vals.index_add_(0, self._scatter_inverse, vals)
+    indices, inverse = self._pattern
+    agg_vals = torch.zeros(indices.shape[1], dtype=dtype, device=device)
+    agg_vals.index_add_(0, inverse, vals)
 
-    self.stiff_mtrx = torch.sparse_coo_tensor(       # unique, sorted indices (np.unique): already coalesced
-        self._unique_indices, agg_vals, (ndof, ndof), device=device, dtype=dtype, is_coalesced=True
+    self.stiff_mtrx = torch.sparse_coo_tensor(       # unique, sorted indices: already coalesced
+        indices, agg_vals, (ndof, ndof), device=device, dtype=dtype, is_coalesced=True
     )
 
     f = self._bc_force_torch
 
     # Dirichlet BCs and solve on the stored values when the pattern allows (see HexStructuralFEA.solve)
     self._last_solve = {}
-    bc_values = apply_dirichlet_bc_values(self._unique_indices, agg_vals, f, self.bc)
+    bc_values = apply_dirichlet_bc_values(indices, agg_vals, f, self.bc)
     if bc_values is not None:
       K_vals, f_bc = bc_values
-      sol = solve_values(self._unique_indices, K_vals, (ndof, ndof), f_bc, solver=self.solver,
+      sol = solve_values(indices, K_vals, (ndof, ndof), f_bc, solver=self.solver,
                          solver_options=self._solver_options(), keep=self._last_solve)
     else:
       K_bc, f_bc = apply_dirichlet_bc_torch(self.stiff_mtrx, f, self.bc)

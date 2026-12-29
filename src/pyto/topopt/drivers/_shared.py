@@ -140,8 +140,9 @@ class _CsrMatmul(torch.autograd.Function):
 
 
 class TorchDensityFilter:
-    """x -> H x / Hs for the constant scipy-sparse density filter, differentiable by autograd. H and H^T are held as
-    torch CSR (H^T stored on its own: symmetry and extrusion filters make H unsymmetric)."""
+    """x -> H x / Hs for the constant density filter, differentiable by autograd. H: a scipy sparse matrix, or a
+    filters.FilterChain H = A_1 ... A_k (symmetry / extrusion filters), applied factor by factor. Each factor and its
+    transpose are held as torch CSR (transposes stored on their own: symmetry and extrusion filters are unsymmetric)."""
 
     def __init__(self, H, Hs):
         def csr(A):
@@ -152,16 +153,22 @@ class TorchDensityFilter:
                 return torch.sparse_csr_tensor(torch.from_numpy(A.indptr.astype(np.int64)),
                                                torch.from_numpy(A.indices.astype(np.int64)),
                                                torch.from_numpy(A.data.astype(np.float64)), A.shape)
-        self.H, self.HT = csr(H), csr(H.T)
+        factors = getattr(H, "factors", [H])
+        self.factors = [(csr(A), csr(A.T)) for A in factors]
         self.Hs = torch.tensor(np.asarray(Hs).flatten(), dtype=torch.float64)
 
     def __call__(self, x):
-        return _CsrMatmul.apply(x, self.H, self.HT) / self.Hs
+        for A, AT in reversed(self.factors):
+            x = _CsrMatmul.apply(x, A, AT)
+        return x / self.Hs
 
     def transpose(self, g):
         """H^T (g / Hs) for each row of g, shape (k, n): the chain rule through __call__ by hand. Contiguous: MMA's
         subproblem is ~40 % slower on the transposed (strided) view."""
-        return (self.HT @ (g / self.Hs).T).T.contiguous()
+        y = (g / self.Hs).T
+        for _, AT in self.factors:                              # H^T = A_k^T ... A_1^T: A_1^T first
+            y = AT @ y
+        return y.T.contiguous()
 
 
 BINARIZATION_MAX_LOSS = 1.0   # reject a 0/1 design more than (1 + this) times worse than the continuous one

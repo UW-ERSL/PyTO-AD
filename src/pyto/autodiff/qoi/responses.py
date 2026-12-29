@@ -111,9 +111,13 @@ def reaction_force(sol, x, fe_solver, nodes=None, component="y"):
 
     K u is formed from the stored nonzeros with index_add (not torch.sparse.mm, whose backward w.r.t. K is dense;
     see core/bc.py apply_dirichlet_bc_torch)."""
-    K = fe_solver.stiff_mtrx.coalesce()
-    idx, val = K.indices(), K.values()
-    Ku = torch.zeros(sol.shape[0], dtype=sol.dtype, device=sol.device).index_add(0, idx[0], val * sol[idx[1]])
+    if fe_solver.stiff_mtrx is None:                    # matrix-free solve (Solvers.DPCG_MF): K u element by element
+        from pyto.solve.matrix_free import stiffness_times_torch
+        Ku = stiffness_times_torch(fe_solver, sol)
+    else:
+        K = fe_solver.stiff_mtrx.coalesce()
+        idx, val = K.indices(), K.values()
+        Ku = torch.zeros(sol.shape[0], dtype=sol.dtype, device=sol.device).index_add(0, idx[0], val * sol[idx[1]])
     R = (Ku - fe_solver.total_force).reshape(-1, 3)[:, "xyz".index(component)]
     n = _index(nodes, sol.device)
     return R.sum() if n is None else R[n].sum()
