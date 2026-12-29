@@ -251,6 +251,7 @@ def optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, outp
             "constraints": [{"expression": c["name"], "op": c["op"], "limit": c["limit"], "last_iterate": float(g[1]),
                              "final_design": c["value"], "met": c["met"]}
                             for c, g in zip(status["constraints"], grey)],
+            "stress_peak": status["stress_peak"],
             "final_design_is_binary": bool(np.all((density == 0) | (density == 1))),
             "design": "design.vtu"}
 

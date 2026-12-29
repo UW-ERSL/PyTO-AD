@@ -29,7 +29,7 @@ u, history, success, message, n_fea = topopt_mma(
 - **Final evaluation:** the returned design is evaluated once more with the filter turned off, because the design is already physical. With `binarize_topology=True` it is first thresholded to 0/1 at the level that keeps the volume. So the **last history entry is the delivered design**; the one before it is the last continuous iterate.
 - **Safeguard:** if the 0/1 design is more than twice as bad as the last continuous iterate (thresholding cut a load or heat path), the continuous design is returned instead and `message` says so.
 - **Feasibility:** `success` is `False` if a constraint of the returned design is violated by more than `feasibility_tol` (normalized, so 0.01 is 1 % over a `<=` limit or under a `>=` limit), or if the optimizer stopped on a NaN. `message` then names each violated constraint with its value, limit and violation.
-- **Stress constraints:** if the final peak von Mises stress exceeds a stress limit by more than 1 %, `message` says so. This is a warning only: `success` follows the constraint the optimizer was given (the p-norm estimate of the peak stress).
+- **Stress constraints:** with `MaxStress()` or `StressFailureFactor()`, `history["status"]["stress_peak"]` gives the true peak von Mises stress on the solid elements of the returned design, the limit in Pa, and their ratio; `message` warns when the peak is more than 1 % over. `success` still follows the constraint the optimizer was given (the p-norm estimate of the peak), because on voxel meshes part of the peak sits on staircase corners and grows as the mesh is refined. A met `StressPNorm() <= b` already bounds the peak of a 0/1 design, so it has no `stress_peak`.
 - **Start:** a uniform density, `to_params.InitialDensity`; when it is `None`, the volume-fraction limit if there is one, else 0.5. For minimum-mass problems with stress limits, a solid start (1.0) with `to_params.MoveLimit = 0.1` avoids large stress swings (see the `LBracketTopLoad_Mass_StressFF` benchmark).
 - **Output:** with `print_progress=False` and no `progress_callback`, `topopt_mma` prints nothing, not even the final summary.
 
@@ -47,7 +47,7 @@ u, history, success, message, n_fea = topopt_mma(
 | `objective` | objective per iteration, in physical units (for `maximize`, the minimized value, i.e. −f) |
 | `volfrac` | mean physical density per iteration |
 | `constraint_1`, `constraint_2`, ... | each constraint in its normalized form `g ≤ 0` (`value/limit − 1` for a `<=` constraint) |
-| `status` | after the run: `stop_reason` (`converged`, `iteration limit`, `time limit` or `NaN`), `iterations`, and per constraint `name`, `value`, `op`, `limit`, `violation` (normalized `g`) and `met` |
+| `status` | after the run: `stop_reason` (`converged`, `iteration limit`, `time limit` or `NaN`), `iterations`, and per constraint `name`, `value`, `op`, `limit`, `violation` (normalized `g`) and `met`; `stress_peak` (`max_von_mises`, `limit`, `ratio`) with a `MaxStress()` or `StressFailureFactor()` constraint, else `None` |
 
 The design itself is on the mesh: `fe_solver.mesh.elemPseudoDensity`. For plots and evaluation, see [Part 3](../postprocessing/history-and-convergence.md).
 

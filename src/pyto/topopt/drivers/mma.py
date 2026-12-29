@@ -519,7 +519,8 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
     report = _constraint_report(to_params, g_final)
     history["status"] = {"stop_reason": stop_reason, "iterations": int(nFEAs), "constraints": [
         {"name": name, "value": float(value), "op": op, "limit": float(rhs), "violation": float(g),
-         "met": bool(g <= feasibility_tol)} for (name, value, op, rhs), g in zip(report, g_final)]}
+         "met": bool(g <= feasibility_tol)} for (name, value, op, rhs), g in zip(report, g_final)],
+        "stress_peak": None}         # MaxStress / StressFailureFactor only: true peak of the returned design, below
     violated = [(r, g) for r, g in zip(report, g_final) if not g <= feasibility_tol]
     if violated:
         notes.append("Constraint(s) not met: " + "; ".join(
@@ -534,9 +535,13 @@ def topopt_mma(fe_solver, #hex_structural_fea.HexStructuralFEA or hex_thermal_fe
         fe_solver.postprocess()  # stresses of the design just evaluated
         solid = x_design > 0.5
         max_vm = float(np.max(np.asarray(fe_solver.vonMisesStress)[solid])) if solid.any() else 0.0
-        if max_vm > 1.01 * min(stress_limits):
-            notes.append(f"Warning: stress limit exceeded by {100 * (max_vm / min(stress_limits) - 1):.1f}% "
-                         f"(max von Mises {max_vm:.4g} Pa vs limit {min(stress_limits):.4g} Pa)")
+        limit = min(stress_limits)
+        # success follows the constraint the optimizer was given (its p-norm estimate); the true peak is reported as
+        # data and a warning, because on voxel meshes part of it is a mesh artifact (staircase corners)
+        history["status"]["stress_peak"] = {"max_von_mises": max_vm, "limit": float(limit), "ratio": max_vm / limit}
+        if max_vm > 1.01 * limit:
+            notes.append(f"Warning: stress limit exceeded by {100 * (max_vm / limit - 1):.1f}% "
+                         f"(max von Mises {max_vm:.4g} Pa vs limit {limit:.4g} Pa)")
     errorMsg = " ".join(notes) or errorMsg
 
     # Final summary, only when progress is printed or a callback takes it (stdout stays clean otherwise)

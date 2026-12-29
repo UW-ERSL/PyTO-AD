@@ -84,6 +84,7 @@ def test_box_example_runs_analysis_and_optimization(tmp_path):
     data = json.load(open(EXAMPLE))
     data["geometry"]["box"]["elements"] = [12, 6, 1]
     data["optimization"]["method"]["max_iterations"] = 5
+    data["optimization"]["constraints"].append({"expression": "MaxStress()", "op": "<=", "bound": 1e9})
     out = tmp_path / "out"
     res = pm.run_project(_write(tmp_path, data), str(out))
     assert res["units"]["force"] == "N" and res["elements"] == 72
@@ -94,6 +95,7 @@ def test_box_example_runs_analysis_and_optimization(tmp_path):
     c = opt["constraints"][0]
     assert c["expression"] == "VolumeFraction()" and c["op"] == "<=" and c["limit"] == 0.5
     assert set(c) >= {"last_iterate", "final_design", "met"} and set(opt["objective"]) == {"last_iterate", "final_design"}
+    assert opt["stress_peak"]["limit"] == 1e9 and 0 < opt["stress_peak"]["ratio"] < 1
     assert isinstance(opt["final_design_is_binary"], bool) and opt["stop_reason"] in ("converged", "iteration limit")
     assert (out / "design.vtu").exists()
     assert json.load(open(out / "results.json")) == json.loads(json.dumps(res))

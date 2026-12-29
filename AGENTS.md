@@ -33,13 +33,14 @@ SI only: m, N, Pa, kg/m³, W, m/s². Temperatures are used as given, in kelvin u
    - Report `optimization.success`, not `ok`. `ok` only means the call ran.
    - Give each constraint's `final_design` value against its `limit`.
    - Give the `stop_reason` and any warning in `message`.
+   - With a `MaxStress()` or `StressFailureFactor()` constraint, give `stress_peak.ratio`: the true peak von Mises stress of the final design over the limit. `success` doesn't include it. Above 1, say the design is overstressed at some point. On a voxel mesh that point may be a staircase corner, which a finer mesh or a smoothed (STL) design would show.
    - Say whether `final_design_is_binary` is true (a 0/1 design) or false (the grey design was kept, and the message says why).
 
 ## Choices to state to the user
 - **Loads and supports:** where they are (with the node counts), their magnitudes, and the units.
 - **The objective and every constraint,** with its limit.
 - **The aggregate** of each displacement or temperature (`formulation.aggregates`). `mean` averages over the nodes; `pnorm` approximates the maximum. They can give quite different designs and volumes. An expression that names no aggregate uses `mean`.
-- **Stress constraints** use a p-norm estimate of the peak stress. The message warns when the true peak exceeds the limit. On voxel meshes, single-element peaks at re-entrant corners grow as the mesh is refined, so treat these peaks with care.
+- **Stress constraints** use a p-norm estimate of the peak stress, and `success` follows that estimate. The true peak is reported separately (`stress_peak`). On voxel meshes, single-element peaks at re-entrant corners grow as the mesh is refined, so treat these peaks with care.
 - **The settings:** the mesh size (`elements`), the iteration limit, the move limit and the filter radius (`regularization.filter_radius`, in elements).
 - **Grey and 0/1 values:** each value is reported twice. `last_iterate` belongs to the last continuous (grey) design; `final_design` belongs to the delivered, thresholded design.
 

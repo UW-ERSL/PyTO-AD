@@ -112,6 +112,7 @@ def test_mma_reports_an_infeasible_design(structural_fe_solver, structural_probl
     assert status["stop_reason"] == "iteration limit"
     assert [c["op"] for c in status["constraints"]] == ["<=", ">="]
     assert not all(c["met"] for c in status["constraints"])
+    assert status["stress_peak"] is None                       # no stress limit
     vf = float(history["volfrac"][-1])
     assert status["constraints"][0]["value"] == pytest.approx(vf) == status["constraints"][1]["value"]
     assert capsys.readouterr().out == ""
@@ -130,3 +131,19 @@ def test_mma_initial_density_and_move_limit_from_to_params(structural_fe_solver,
     vf = [float(np.ravel(v)[0]) for v in history["volfrac"]]
     assert vf[0] == pytest.approx(0.8)
     assert 0.8 - 0.01 - 1e-9 <= vf[1] < 0.8
+
+
+def test_mma_reports_the_true_stress_peak(structural_fe_solver, structural_problem):
+    """With a MaxStress constraint, history['status']['stress_peak'] holds the true peak von Mises stress of the
+    returned design, the limit and their ratio; a peak over the limit adds a warning (success is not changed by it)."""
+    import copy
+    from pyto.topopt.common import TO_QOI
+    for limit, warned in ((1e12, False), (1e3, True)):
+        p = copy.deepcopy(structural_problem[4])
+        p.Constraints = [(TO_QOI.MAX_VONMISES_STRESS, None, limit)]
+        _, history, _, message, _ = topopt_mma.topopt_mma(structural_fe_solver, to_params=p, maxMMAIterations=2,
+                                                          print_progress=False)
+        peak = history["status"]["stress_peak"]
+        assert peak["limit"] == limit and peak["max_von_mises"] > 0
+        assert peak["ratio"] == pytest.approx(peak["max_von_mises"] / limit)
+        assert ("stress limit exceeded" in message) == warned
