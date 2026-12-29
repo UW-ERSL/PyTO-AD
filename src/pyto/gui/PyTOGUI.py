@@ -16,6 +16,7 @@ import pyto.core.bc as bound_cond
 import pyto.core.mat_lib as mat_lib
 import pyto.solve.numpy_backend as linear_solvers
 from pyto.core.hex_mesher import HexMesher
+from pyto.core.selections import heat_flux_total, nearest_surface_nodes, points_in_region
 from pyto.core.tet_mesher import TetMesher
 import pyto.solve.deflation as deflation
 from pyto.physics.thermal.hex_thermal_fea import HexThermalFEA 
@@ -47,12 +48,6 @@ DENSITY_CMAP = LinearSegmentedColormap.from_list("pyto_density", ["white", "#3E8
 FILE_DIALOG_OPTIONS = (QtWidgets.QFileDialog.DontUseNativeDialog if sys.platform == "darwin"
                        else QtWidgets.QFileDialog.Options())
 #---------------------------------------------------------------------------
-def heat_flux_total(flux, triangle_areas_m2, length_units_per_m=1.0):
-    """Total heat (W) of a heat flux entered per display area (W/unit^2) over STL triangles whose areas are in m^2
-    (STL files are read as metres). length_units_per_m: display length units per metre (1 for MKS, 1000 for mmKS)."""
-    return float(flux) * length_units_per_m ** 2 * float(np.sum(triangle_areas_m2))
-
-
 def density_snapshot(mesh, threshold=0.01):
     """pyvista mesh of the current design (elements with density > threshold, cell data 'density'), for the
     per-iteration topology view. Built in the worker thread; drawn on the main thread."""
@@ -77,19 +72,6 @@ def topopt_load_problems(physics, has_supports, has_forces, has_body_force, has_
     if physics in ("thermal", "thermo-structural") and not has_thermal:
         missing.append("thermal loads")
     return missing
-
-
-def nearest_surface_nodes(points, boundary_nodes, boundary_points):
-    """Nearest surface (boundary) mesh node of each point: (node indices, distances).
-
-    Node loads/supports are stored as coordinates (STL vertices the user clicked), not mesh node numbers, so they
-    survive remeshing; they are mapped to the current mesh here."""
-    from scipy.spatial import cKDTree
-    pts = np.asarray(points, dtype=float).reshape(-1, 3)
-    if len(pts) == 0:
-        return np.array([], dtype=int), np.array([])
-    dist, idx = cKDTree(np.asarray(boundary_points)).query(pts)
-    return np.asarray(boundary_nodes)[idx].astype(int), dist
 
 
 def candidate_node_coordinates(main_window):
@@ -123,15 +105,6 @@ def frustum_to_region(frustum):
     n = frustum.GetNumberOfPlanes()
     return {"normals": [list(normals.GetTuple3(i)) for i in range(n)],
             "origins": [list(origins.GetPoint(i)) for i in range(n)]}
-
-
-def points_in_region(points, region):
-    """Boolean mask of the points inside a stored box region: on the inner side of every plane (VTK convention:
-    n . (x - o) <= 0 inside), i.e. inside the box through the whole depth."""
-    pts = np.asarray(points, dtype=float).reshape(-1, 3)
-    n = np.asarray(region["normals"], dtype=float)
-    o = np.asarray(region["origins"], dtype=float)
-    return np.all(np.einsum("pk,jk->pj", pts, n) - np.sum(n * o, axis=1)[None, :] <= 1e-12, axis=1)
 
 
 def snap_to_triangle_vertex(stl_geom, cell_id, picked_point):
@@ -6142,7 +6115,12 @@ class ProjectsWindow(QtWidgets.QDialog):
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Load Error", f"Error loading project: {str(e)}")
             return
-        
+        if project_data.get("geometry") and not project_data.get("stl_file_path"):
+            QtWidgets.QMessageBox.warning(self, "Load Error", "This project describes its geometry in the file (a box), "
+                                          "which the GUI cannot open. Run it with: python -m pyto.io.project_manager "
+                                          + os.path.basename(filename))
+            return
+
         # Clear all existing data before loading project
         self.parent.plotter.clear_actors()
         self.parent.plotter.reset_camera()

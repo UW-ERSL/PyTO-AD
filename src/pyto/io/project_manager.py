@@ -1,377 +1,372 @@
+"""Run a .pyto project without the GUI: the FE analysis of the full design and, when the project has an
+'optimization' entry, the topology optimization (MMA). Writes results.json, and design.vtu after an optimization,
+to the output directory (default: results/ next to the project).
+
+Every value is SI (m, N, Pa, kg/m^3, K, W, m/s^2). The GUI's settings.unit_system only changes what the GUI displays
+(and the area unit of heat fluxes, as in the GUI). The keys are described in docs/gui/projects.md.
+
+    python -m pyto.io.project_manager project.pyto [--output DIR]
+"""
+import argparse
+import glob
+import json
 import os
 import sys
-import json
 import time
+import traceback
+
 import numpy as np
-import argparse
-import pyto.solve.numpy_backend as lin_solv
-import pyto.physics.structural.hex_structural_fea as fea
-import pyto.core.mat_lib as mat_lib
+
 import pyto.core.bc as bound_cond
-from pyto.io.stl_reader import STLGeom
-from pyto.core.hex_mesher import HexMesher
+import pyto.core.mat_lib as mat_lib
+import pyto.physics.structural.hex_structural_fea as fea
 import pyto.physics.thermal.hex_thermal_fea as hex_thermal_fea
-import glob
+import pyto.solve.numpy_backend as lin_solv
+from pyto.core.hex_mesher import HexMesher
+from pyto.core.selections import heat_flux_total, node_set
+
+SI_UNITS = {"length": "m", "force": "N", "stress": "Pa", "mass_density": "kg/m^3", "temperature": "K",
+            "heat": "W", "acceleration": "m/s^2"}
+LENGTH_UNITS_PER_M = {"MKS": 1.0, "mmKS": 1000.0, "IPS": 39.37}     # the GUI's Settings.unit_conversions
+SUPPORT_DOFS = {"Fixed XYZ": (0, 1, 2), "Fixed X": (0,), "Fixed Y": (1,), "Fixed Z": (2,)}
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
+def find_stl(stl_file, project_file):
+    """The project's STL: next to the project, or in Models/<project folder>/ of this repository."""
+    project_dir = os.path.dirname(os.path.abspath(project_file))
+    model = os.path.basename(project_dir)
+    candidates = [os.path.join(project_dir, stl_file), os.path.join(REPO_ROOT, "Models", model, stl_file)] \
+        if stl_file else []
+    for path in candidates + [os.path.join(REPO_ROOT, "Models", model, f"{model}.STL")]:
+        if os.path.isfile(path):
+            return path
+    raise FileNotFoundError(f"STL file not found: {stl_file!r} (looked next to the project and in Models/{model}/)")
+
+
+def build_mesh(data, project_file):
+    """(mesh, stl_geom): a box from geometry.box {size, elements}, else the voxelized STL (stl_geom None for a box).
+    Without 'elements', the box gets about analysis_settings.n_elements cubic-ish elements."""
+    n_elements = (data.get("analysis_settings") or {}).get("n_elements", 10000)
+    mesh = HexMesher()
+    box = (data.get("geometry") or {}).get("box")
+    if box:
+        size = np.asarray(box["size"], dtype=float)
+        nel = box.get("elements") or [max(1, round(v * (n_elements / np.prod(size)) ** (1 / 3))) for v in size]
+        mesh.grid_mesh(num_elems=tuple(int(v) for v in nel), elem_size=tuple(float(v) for v in size / np.asarray(nel)))
+        return mesh, None
+    mesh.createMeshFromSTLFile(find_stl(data.get("stl_file_path", ""), project_file), nElemsDesired=n_elements)
+    return mesh, mesh.stlGeom
+
+
+def material(mat_data):
+    """Material from material_data: flat keys (young_modulus, poisson_ratio, density, ...; as the GUI saves) or a
+    'properties' dict with the GUI's labels."""
+    if not mat_data:
+        raise ValueError("The project has no material_data.")
+    p = mat_data.get("properties")
+    get = (lambda label, key, default: p.get(label, default)) if p else (lambda label, key, default: mat_data.get(key, default))
+    return mat_lib.Material(
+        name=mat_data.get("name", "Applied_Material"),
+        youngs_modulus=get("Young's Modulus", "young_modulus", 210e9),
+        poissons_ratio=get("Poisson's Ratio", "poisson_ratio", 0.3),
+        mass_density=get("Density", "density", 7800.0),
+        thermal_conductivity=get("Thermal Conductivity", "thermal_conductivity", 50.0),
+        specific_heat=get("Specific Heat Capacity", "specific_heat", 450.0),
+        thermal_expansion_coefficient=get("Thermal Expansion", "thermal_expansion", 12e-6),
+        cost=get("Price", "price", 1.0),
+        yield_strength=get("Yield Strength", "yield_strength", 250e6))
+
+
+def boundary_conditions(data, mesh, stl_geom):
+    """(selections, supports, loads, fixed_temps, heat) of a project.
+
+    selections: {name: {'nodes' or 'elements': array}} for the optimization expressions: the project's named
+    selections plus SupportN, Supports, LoadN, Loads, FixedTempN, HeatSourceN and FixedFaces, as in the GUI.
+    supports: [(type, nodes)]; loads: [(nodes, total force)]; fixed_temps: [(nodes, T)]; heat: [(nodes, total W)].
+    An entry gives its nodes with 'selection' (a name) or with the keys of pyto.core.selections."""
+    boundary_nodes = mesh.get_boundary_nodes()
+    boundary_points = np.asarray(mesh.node_xyz)[boundary_nodes]
+    tol = 0.8 * min(mesh.elem_size)                                      # as the GUI maps picked faces
+
+    def nodes_of(entry, label):
+        nodes = selections[entry["selection"]]["nodes"] if "selection" in entry else \
+            node_set(entry, mesh, boundary_nodes, boundary_points, tol, stl_geom)
+        if len(nodes) == 0:
+            raise ValueError(f"{label} selects no surface node of the mesh.")
+        return nodes
+
+    selections = {}
+    for name, entry in (data.get("selections") or {}).items():
+        if "selection" in entry:
+            raise ValueError(f"selection {name!r} refers to another selection; give its nodes directly.")
+        selections[name] = {"nodes": nodes_of(entry, f"selection {name!r}")}
+    unknown = [e["selection"] for e in _entries(data) if "selection" in e and e["selection"] not in selections]
+    if unknown:
+        raise ValueError(f"Unknown selection(s) {sorted(set(unknown))}; defined: {sorted(selections)}.")
+
+    bc = data.get("structuralBC") or {}
+    support_entries = ([{"type": "Fixed XYZ", "triangles": bc["fixed_faces_indices"]}] if bc.get("fixed_faces_indices")
+                       else []) + list(bc.get("point_supports") or []) + list(bc.get("supports") or [])
+    load_entries = [{"triangles": t, "force": f} for t, f in zip(bc.get("load_faces_indices") or [],
+                                                                bc.get("load_forces") or [])] \
+        + list(bc.get("point_loads") or []) + list(bc.get("loads") or [])
+    supports, loads = [], []
+    for i, e in enumerate(support_entries, 1):
+        if e.get("type", "Fixed XYZ") not in SUPPORT_DOFS:
+            raise ValueError(f"support {i}: type {e.get('type')!r} is not one of {list(SUPPORT_DOFS)}.")
+        supports.append((e.get("type", "Fixed XYZ"), nodes_of(e, f"support {i}")))
+        selections[f"Support{i}"] = {"nodes": supports[-1][1]}
+    for i, e in enumerate(load_entries, 1):
+        if e.get("force") is None:
+            raise ValueError(f"load {i} has no 'force' [Fx, Fy, Fz] (N, the total over its nodes).")
+        loads.append((nodes_of(e, f"load {i}"), np.asarray(e["force"], dtype=float)))
+        selections[f"Load{i}"] = {"nodes": loads[-1][0]}
+    if supports:
+        selections["Supports"] = {"nodes": np.unique(np.concatenate([n for _, n in supports]))}
+    if loads:
+        selections["Loads"] = {"nodes": np.unique(np.concatenate([n for n, _ in loads]))}
+
+    tbc = data.get("thermalBC") or {}
+    units_per_m = LENGTH_UNITS_PER_M.get((data.get("settings") or {}).get("unit_system", "MKS"), 1.0)
+    fixed_temps, heat = [], []
+    for i, e in enumerate(tbc.get("fixed_temps") or [], 1):
+        fixed_temps.append((nodes_of(e, f"fixed temperature {i}"), float(e["temperature"])))
+        selections[f"FixedTemp{i}"] = {"nodes": fixed_temps[-1][0]}
+    sources = [(e, True) for e in tbc.get("heat_sources") or []] + [(e, False) for e in tbc.get("total_heat_sources") or []]
+    for i, (e, is_flux) in enumerate(sources, 1):
+        nodes = nodes_of(e, f"heat source {i}")
+        if is_flux and (stl_geom is None or not e.get("triangles")):
+            raise ValueError(f"heat source {i}: a heat_flux needs STL triangles (their area); "
+                             "use total_heat_sources (W) for other selections.")
+        q = heat_flux_total(e["heat_flux"], np.asarray(stl_geom.tri_areas)[np.asarray(e["triangles"])], units_per_m) \
+            if is_flux else float(e["total_heat"])
+        heat.append((nodes, q))
+        selections[f"HeatSource{i}"] = {"nodes": nodes}
+
+    if ((data.get("topopt_options") or {}).get("other") or {}).get("keep_fixed_faces") and supports:
+        touching = np.isin(np.asarray(mesh.elemArray)[:, :8], selections["Supports"]["nodes"]).any(axis=1)
+        boundary = np.zeros(mesh.num_elems, dtype=bool)
+        boundary[mesh.get_boundary_elements()] = True
+        selections["FixedFaces"] = {"elements": np.flatnonzero(touching & boundary)}
+    return selections, supports, loads, fixed_temps, heat
+
+
+def _entries(data):
+    bc, tbc = data.get("structuralBC") or {}, data.get("thermalBC") or {}
+    return [e for key in ("point_supports", "supports", "point_loads", "loads") for e in bc.get(key) or []] + \
+        [e for key in ("fixed_temps", "heat_sources", "total_heat_sources") for e in tbc.get(key) or []]
+
+
+def structural_bc(mesh, supports, loads):
+    """Fixed DOFs of the supports; each load's total force shared equally by its nodes."""
+    fixed = np.unique(np.concatenate([(3 * n[:, None] + np.array(SUPPORT_DOFS[t])).ravel() for t, n in supports])) \
+        if supports else np.array([], dtype=int)
+    force = np.zeros(3 * mesh.num_nodes)
+    for nodes, f in loads:
+        force.reshape(-1, 3)[nodes] += f / len(nodes)
+    return bound_cond.BC(force=force, fixed_dofs=fixed.astype(int), dirichlet_values=np.zeros(len(fixed)))
+
+
+def thermal_bc(mesh, fixed_temps, heat):
+    """Fixed temperatures (a later entry wins on shared nodes); each source's heat shared equally by its nodes."""
+    q = np.zeros(mesh.num_nodes)
+    for nodes, w in heat:
+        q[nodes] += w / len(nodes)
+    fixed = {}
+    for nodes, T in fixed_temps:
+        fixed.update(dict.fromkeys(nodes.tolist(), T))
+    return bound_cond.BC(force=q, fixed_dofs=np.array(list(fixed), dtype=int),
+                         dirichlet_values=np.array(list(fixed.values()), dtype=float))
+
+
+def make_solver(physics, mesh, mat, bcs, solver, body_force):
+    if physics == "structural":
+        return fea.HexStructuralFEA(mesh=mesh, mat_prop=mat, bc=bcs[0], solver=solver, rtol=1e-8,
+                                    elem_body_force=body_force)
+    return hex_thermal_fea.HexThermalFEA(mesh=mesh, mat_prop=mat, bc=bcs[1], solver=solver, rtol=1e-8)
+
+
+def aggregates(expression):
+    """How each Displacement / Temperature call of an expression combines its nodes: {call: mean | sum | pnorm}
+    (mean when the call does not say). Stress responses are always p-norms."""
+    import ast
+    from pyto.topopt.expressions import POSITIONAL
+    out = {}
+    for node in ast.walk(ast.parse(expression.strip(), mode="eval")):
+        order = POSITIONAL.get(getattr(node.func, "id", None), ()) if isinstance(node, ast.Call) else ()
+        if "aggregate_by" in order:
+            i = order.index("aggregate_by")
+            given = [kw.value for kw in node.keywords if kw.arg in ("aggregate", "aggregate_by")] + node.args[i:i + 1]
+            out[ast.unparse(node)] = given[0].id if given else "mean"
+    return out
+
+
+def formulation(data, physics, mesh, mat, bcs, solver, body_force, selections):
+    """(spec, plan, fe_solver, summary) of the project's 'optimization' entry; raises on an error in it. The summary
+    states every choice: the whole spec, the aggregate of each node quantity, the gradient and the warnings."""
+    from pyto.gui.optimization_setup import manufacturing_from_topopt_options, prepare_run
+    from pyto.topopt.spec import OptimizationSpec
+    if physics == "thermo-structural":
+        raise ValueError("A thermo-structural optimization is not available in the project runner yet.")
+    spec = OptimizationSpec.from_dict(data["optimization"])
+    if data.get("topopt_options"):                     # the GUI's TopOpt Options window, as the GUI applies it
+        spec.manufacturing = manufacturing_from_topopt_options(data["topopt_options"])
+    if spec.method.name != "MMA":
+        raise ValueError(f"Method {spec.method.name} is not available in the project runner (MMA only).")
+    fe_solver = make_solver(physics, mesh, mat, bcs, solver, body_force)
+    plan = prepare_run(spec, physics, selections, body_force=body_force is not None, fe_solver=fe_solver)
+    if plan.errors:
+        raise ValueError("Optimization formulation: " + "; ".join(str(i) for i in plan.errors))
+    texts = [spec.objective.expression] + [c.expression for c in spec.active_constraints]
+    summary = {"physics": physics, "spec": spec.to_dict(),
+               "aggregates": {call: how for t in texts for call, how in aggregates(t).items()},
+               "gradient": plan.gradient, "cost": plan.cost, "warnings": [str(i) for i in plan.issues]}
+    return spec, plan, fe_solver, summary
+
+
+def optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, output_dir):
+    """MMA topology optimization of the project's 'optimization' spec (Python-file expressions are refused).
+    Values are given for the last continuous (grey) iterate and for the final design, which is 0/1 unless the
+    0/1 design was much worse (then final_design_is_binary is false and the message says so)."""
+    from pyto.gui.optimization_setup import display_objective
+    from pyto.topopt.drivers.mma import _constraint_report, topopt_mma
+    spec, plan, fe_solver, summary = formulation(data, physics, mesh, mat, bcs, solver, body_force, selections)
+    start = time.time()
+    _, history, success, message, n_iter = topopt_mma(
+        fe_solver, to_params=plan.to_params, maxMMAIterations=plan.to_params.MaxIterations,
+        move_limit=spec.method.move_limit, print_progress=True)
+    density = np.asarray(mesh.elemPseudoDensity, dtype=float)
+    mesh.export_vtu_mesh(density, file_name=os.path.join(output_dir, "design.vtu"))
+    last = -2 if len(history["volfrac"]) > 1 else -1
+    objective = display_objective(spec, [history["objective"][last], history["objective"][-1]])
+    status = history["status"]
+    grey = _constraint_report(plan.to_params, [float(history[f"constraint_{i + 1}"][last])
+                                               for i in range(len(status["constraints"]))])
+    return {"success": bool(success), "message": message, "stop_reason": status["stop_reason"],
+            "iterations": int(n_iter), "time": time.time() - start, "formulation": summary,
+            "objective": {"last_iterate": objective[0], "final_design": objective[1]},
+            "volume_fraction": {"last_iterate": float(history["volfrac"][last]),
+                                "final_design": float(history["volfrac"][-1])},
+            "constraints": [{"expression": c["name"], "op": c["op"], "limit": c["limit"], "last_iterate": float(g[1]),
+                             "final_design": c["value"], "met": c["met"]}
+                            for c, g in zip(status["constraints"], grey)],
+            "final_design_is_binary": bool(np.all((density == 0) | (density == 1))),
+            "design": "design.vtu"}
+
+
+MODES = ("run", "validate", "analyze", "optimize")
+
+
+def run_project(project_file, output_dir=None, mode="run"):
+    """A project's analysis and optimization; returns the results, also written to <output_dir>/results.json.
+
+    mode: 'run' (the analysis, then the optimization if the project has one), 'analyze' (the analysis only),
+    'optimize' (both; the project must have an optimization), 'validate' (mesh, selections and formulation checked;
+    nothing solved or written)."""
+    if mode not in MODES:
+        raise ValueError(f"mode {mode!r} is not one of {MODES}.")
+    start = time.time()
+    with open(project_file) as f:
+        data = json.load(f)
+    units = str(data.get("units", "SI"))
+    if units.upper() not in ("SI", "MKS"):
+        raise ValueError(f"units {units!r}: the project runner reads SI values only "
+                         f"({', '.join(SI_UNITS.values())}).")
+    with_optimization = mode != "analyze" and bool(data.get("optimization"))
+    if mode == "optimize" and not with_optimization:
+        raise ValueError("The project has no 'optimization' entry.")
+    output_dir = output_dir or os.path.join(os.path.dirname(os.path.abspath(project_file)), "results")
+
+    mesh, stl_geom = build_mesh(data, project_file)
+    selections, supports, loads, fixed_temps, heat = boundary_conditions(data, mesh, stl_geom)
+    mat = material(data.get("material_data"))
+    solver = getattr(lin_solv.Solvers, (data.get("analysis_settings") or {}).get("solver_type", "PARDISO"),
+                     lin_solv.Solvers.PARDISO)
+    acceleration = [float((data.get("body_force") or {}).get(k, 0.0)) for k in "XYZ"]
+    body_force = bound_cond.elem_body_force_from_acceleration(mesh, mat.mass_density, acceleration)
+    bcs = (structural_bc(mesh, supports, loads), thermal_bc(mesh, fixed_temps, heat))
+    temperature_unit = {"Celsius": "degC", "Fahrenheit": "degF"}.get(                  # the GUI uses them as typed
+        (data.get("settings") or {}).get("temperature_unit"), "K")
+    results = {"project": os.path.abspath(project_file), "units": {**SI_UNITS, "temperature": temperature_unit},
+               "elements": int(mesh.num_elems),
+               "nodes": int(mesh.num_nodes),
+               "selections": {name: len(next(iter(s.values()))) for name, s in selections.items()}}
+
+    has_thermal = bool(fixed_temps or heat)
+    has_struct = bool(supports) and bool(loads or body_force is not None or has_thermal)   # as the GUI decides
+    physics = "thermo-structural" if has_thermal and has_struct else "thermal" if has_thermal else "structural"
+    analyses = (["structural"] if supports and (loads or body_force is not None) else []) \
+        + (["thermal"] if has_thermal else [])
+    if not analyses:
+        raise ValueError("Nothing to solve: the project needs supports and a load (or body force), or thermal loads.")
+    if mode == "validate":
+        results["analyses"] = analyses
+        if with_optimization:
+            results["formulation"] = formulation(data, physics, mesh, mat, bcs, solver, body_force, selections)[3]
+        results["time"] = time.time() - start
+        return results
+
+    os.makedirs(output_dir, exist_ok=True)
+    if "structural" in analyses:
+        fe = make_solver("structural", mesh, mat, bcs, solver, body_force)
+        t = time.time()
+        fe.solve()
+        results["structural"] = {"solve_time": time.time() - t}
+        fe.postprocess()
+        results["structural"].update(max_displacement=float(fe.max_deformation),
+                                     max_von_mises=float(np.max(np.asarray(fe.vonMisesStress))))
+        print(f"Structural: max displacement {fe.max_deformation:.4e} m, "
+              f"max von Mises {results['structural']['max_von_mises']:.4e} Pa")
+    if "thermal" in analyses:
+        fe = make_solver("thermal", mesh, mat, bcs, solver, body_force)
+        t = time.time()
+        T = np.asarray(fe.solve())
+        results["thermal"] = {"solve_time": time.time() - t, "min_temperature": float(T.min()),
+                              "max_temperature": float(T.max())}
+        print(f"Thermal: temperature {T.min():.2f} to {T.max():.2f} {temperature_unit}")
+    if with_optimization:
+        results["optimization"] = optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, output_dir)
+        print(f"Optimization: {'success' if results['optimization']['success'] else 'not successful'}"
+              + (f" ({results['optimization']['message']})" if results["optimization"]["message"] else ""))
+
+    results["time"] = time.time() - start
+    with open(os.path.join(output_dir, "results.json"), "w") as f:
+        json.dump(results, f, indent=2)
+    return results
+
 
 class ProjectManager:
-    def __init__(self):
-        pass
-
-    def execute_structural_analysis(self, project_data, stl_path, n_elements, output_dir):
-        start_time = time.time()
-        print(f"Running structural analysis...")
-
-        mesh = HexMesher()
-        mesh.createMeshFromSTLFile(stl_path, nElemsDesired=n_elements)
-        mesh.createEdofMatStructural()
-
-        stl_geom = STLGeom(stl_path)
-
-        bc_data = project_data['structuralBC']
-        fixed_faces = bc_data.get('fixed_faces_indices', [])
-        load_faces_groups = bc_data.get('load_faces_indices', [])
-        load_forces = bc_data.get('load_forces', [])
-
-        boundary_nodes = mesh.get_boundary_nodes()
-        boundary_points = mesh.node_xyz[boundary_nodes]
-        tol = min(mesh.elem_size) * 0.9
-
-        fixed_nodes = set()
-        for idx in stl_geom.points_near_each_triangle(
-                boundary_points, [f for f in fixed_faces if f < stl_geom.stl_n_triangles], tol):
-            fixed_nodes.update(boundary_nodes[idx])
-
-        load_nodes_groups = []
-        for face_indices in load_faces_groups:
-            load_nodes = set()
-            for idx in stl_geom.points_near_each_triangle(
-                    boundary_points, [f for f in face_indices if f < stl_geom.stl_n_triangles], tol):
-                load_nodes.update(boundary_nodes[idx])
-            load_nodes_groups.append(load_nodes)
-
-        fixed_dofs = []
-        for node in fixed_nodes:
-            fixed_dofs.extend([3*node, 3*node + 1, 3*node + 2])
-
-        fixed_dofs = np.array(fixed_dofs).astype(int)
-        dirichlet_values = np.zeros_like(fixed_dofs, dtype=float)
-
-        force = np.zeros(3*mesh.num_nodes)
-        for nodes, force_vector in zip(load_nodes_groups, load_forces):
-            if nodes:
-                force_per_node = np.array(force_vector) / len(nodes)
-                for node in nodes:
-                    force[3*node:3*node + 3] += force_per_node
-
-        bc = bound_cond.BC(
-            force=force,
-            fixed_dofs=fixed_dofs,
-            dirichlet_values=dirichlet_values
-        )
-
-        mat_data = project_data['material_data']
-        if 'properties' in mat_data:
-            mat_prop = mat_lib.Material(
-                name="Applied_Material",
-                youngs_modulus=mat_data['properties'].get("Young's Modulus", 210e9),
-                poissons_ratio=mat_data['properties'].get("Poisson's Ratio", 0.3),
-                mass_density=mat_data['properties'].get('Density', 7800.0),
-                thermal_conductivity=mat_data['properties'].get('Thermal Conductivity', 50.0),
-                specific_heat=mat_data['properties'].get('Specific Heat Capacity', 450.0),
-                thermal_expansion=mat_data['properties'].get('Thermal Expansion', 12e-6),
-                cost=mat_data['properties'].get('Price', 1.0),
-                yield_strength=mat_data['properties'].get('Yield Strength', 250e6)
-            )
-        else:
-            mat_prop = mat_lib.Material(
-                name="Applied_Material",
-                youngs_modulus=mat_data.get('young_modulus', 210e9),
-                poissons_ratio=mat_data.get('poisson_ratio', 0.3),
-                mass_density=mat_data.get('density', 7800.0),
-                thermal_conductivity=mat_data.get('thermal_conductivity', 50.0),
-                specific_heat=mat_data.get('specific_heat', 450.0),
-                thermal_expansion=mat_data.get('thermal_expansion', 12e-6),
-                cost=mat_data.get('price', 1.0),
-                yield_strength=mat_data.get('yield_strength', 250e6)
-            )
-
-        solver_type = project_data.get('analysis_settings', {}).get('solver_type', 'PARDISO')
-        solver_map = {
-            "PARDISO": lin_solv.Solvers.PARDISO,
-            "DPCG": lin_solv.Solvers.DPCG,
-            "DPCG_MF": lin_solv.Solvers.DPCG_MF,
-            "PCG": lin_solv.Solvers.PCG,
-            "PYAMG": lin_solv.Solvers.PYAMG,
-            "SPSOLVE": lin_solv.Solvers.SPSOLVE
-        }
-        solver = solver_map.get(solver_type, lin_solv.Solvers.PARDISO)
-
-        fe_solver = fea.HexStructuralFEA(
-            mesh=mesh,
-            mat_prop=mat_prop,
-            bc=bc,
-            solver=solver
-        )
-
-        solve_time_start = time.time()
-        u = np.asarray(fe_solver.solve())
-        solve_time = time.time() - solve_time_start
-
-        fe_solver.postprocess()  # Calculate stresses
-
-        total_time = time.time() - start_time
-
-        max_deformation = fe_solver.max_deformation
-        max_vonmises = np.max(fe_solver.vonMisesStress)
-
-        return {
-            'solution_time': solve_time,
-            'total_time': total_time,
-            'max_displacement': max_deformation,
-            'max_stress': max_vonmises
-        }
-
-    def execute_thermal_analysis(self, project_data, stl_path, n_elements, output_dir):
-        start_time = time.time()
-        print(f"Running thermal analysis...")
-
-        mesh = HexMesher()
-        mesh.createMeshFromSTLFile(stl_path, nElemsDesired=n_elements)
-        mesh.createEdofMatThermal()
-
-        stl_geom = STLGeom(stl_path)
-
-        boundary_nodes = mesh.get_boundary_nodes()
-        boundary_points = mesh.node_xyz[boundary_nodes]
-        tol = min(mesh.elem_size) * 0.9
-
-        thermal_bc_data = project_data['thermalBC']
-
-        fixed_temps = {}
-        for temp_group in thermal_bc_data.get('fixed_temps', []):
-            triangle_indices = temp_group.get('triangles', [])
-            temperature = temp_group.get('temperature', 300.0)
-
-            for idx in stl_geom.points_near_each_triangle(
-                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
-                for node in boundary_nodes[idx]:
-                    fixed_temps[node] = temperature
-
-        thermal_load = np.zeros(mesh.num_nodes)
-
-        for flux_group in thermal_bc_data.get('heat_sources', []):
-            triangle_indices = flux_group.get('triangles', [])
-            heat_flux = flux_group.get('heat_flux', 0.0)
-
-            flux_nodes = set()
-            for idx in stl_geom.points_near_each_triangle(
-                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
-                flux_nodes.update(boundary_nodes[idx])
-
-            if flux_nodes:
-                flux_per_node = heat_flux / len(flux_nodes)
-                for node in flux_nodes:
-                    thermal_load[node] += flux_per_node
-
-        for heat_group in thermal_bc_data.get('total_heat_sources', []):
-            triangle_indices = heat_group.get('triangles', [])
-            total_heat = heat_group.get('total_heat', 0.0)
-
-            heat_nodes = set()
-            for idx in stl_geom.points_near_each_triangle(
-                    boundary_points, [f for f in triangle_indices if f < stl_geom.stl_n_triangles], tol):
-                heat_nodes.update(boundary_nodes[idx])
-
-            if heat_nodes:
-                heat_per_node = total_heat / len(heat_nodes)
-                for node in heat_nodes:
-                    thermal_load[node] += heat_per_node
-
-        fixed_dofs = []
-        fixed_values = []
-        for node, temp in fixed_temps.items():
-            fixed_dofs.append(node)
-            fixed_values.append(temp)
-
-        fixed_dofs = np.array(fixed_dofs, dtype=int)
-        dirichlet_values = np.array(fixed_values, dtype=float)
-
-        bc = bound_cond.BC(
-            force=thermal_load,
-            fixed_dofs=fixed_dofs,
-            dirichlet_values=dirichlet_values
-        )
-
-        mat_data = project_data['material_data']
-
-        if 'properties' in mat_data:
-            thermal_mat_prop = mat_lib.Material(
-                name="Applied_Material",
-                youngs_modulus=mat_data['properties'].get("Young's Modulus", 210e9),
-                poissons_ratio=mat_data['properties'].get("Poisson's Ratio", 0.3),
-                mass_density=mat_data['properties'].get('Density', 7800.0),
-                thermal_conductivity=mat_data['properties'].get('Thermal Conductivity', 50.0),
-                specific_heat=mat_data['properties'].get('Specific Heat Capacity', 450.0),
-                thermal_expansion=mat_data['properties'].get('Thermal Expansion', 12e-6),
-                cost=mat_data['properties'].get('Price', 1.0),
-                yield_strength=mat_data['properties'].get('Yield Strength', 250e6)
-            )
-        else:
-            thermal_mat_prop = mat_lib.Material(
-                name="Applied_Material",
-                youngs_modulus=mat_data.get('young_modulus', 210e9),
-                poissons_ratio=mat_data.get('poisson_ratio', 0.3),
-                mass_density=mat_data.get('density', 7800.0),
-                thermal_conductivity=mat_data.get('thermal_conductivity', 50.0),
-                specific_heat=mat_data.get('specific_heat', 450.0),
-                thermal_expansion=mat_data.get('thermal_expansion', 12e-6),
-                cost=mat_data.get('price', 1.0),
-                yield_strength=mat_data.get('yield_strength', 250e6)
-            )
-
-        solver_type = project_data.get('analysis_settings', {}).get('solver_type', 'PARDISO')
-        solver_map = {
-            "PARDISO": lin_solv.Solvers.PARDISO,
-            "DPCG": lin_solv.Solvers.DPCG,
-            "DPCG_MF": lin_solv.Solvers.DPCG_MF,
-            "PCG": lin_solv.Solvers.PCG,
-            "PYAMG": lin_solv.Solvers.PYAMG,
-            "SPSOLVE": lin_solv.Solvers.SPSOLVE
-        }
-        solver = solver_map.get(solver_type, lin_solv.Solvers.PARDISO)
-
-        fe_solver = hex_thermal_fea.HexThermalFEA(
-            mesh=mesh,
-            mat_prop=thermal_mat_prop,
-            bc=bc,
-            solver=solver
-        )
-
-        solve_time_start = time.time()
-        temperatures = np.asarray(fe_solver.solve())
-        solve_time = time.time() - solve_time_start
-
-        total_time = time.time() - start_time
-
-        temp_min = np.min(temperatures)
-        temp_max = np.max(temperatures)
-
-        return {
-            'solution_time': solve_time,
-            'total_time': total_time,
-            'min_temperature': temp_min,
-            'max_temperature': temp_max
-        }
-
     def execute_project(self, project_file, output_dir=None):
+        """run_project, printing the error instead of raising: the results, or None on an error."""
         try:
-            with open(project_file, 'r') as f:
-                project_data = json.load(f)
-
-            stl_file = project_data.get('stl_file_path', '')
-            stl_path = None
-
-            if os.path.isabs(stl_file) and os.path.exists(stl_file):
-                stl_path = stl_file
-            else:
-                project_dir = os.path.dirname(os.path.abspath(project_file))
-                candidate_path = os.path.join(project_dir, stl_file)
-                if os.path.exists(candidate_path):
-                    stl_path = candidate_path
-                else:
-                    model_name = os.path.basename(project_dir)
-                    script_dir = os.path.dirname(os.path.abspath(__file__))
-                    # 3x dirname (was 1x before this file moved from src/ to
-                    # src/pyto/io/ in Phase 6): script_dir -> pyto -> src -> repo root.
-                    pyto_root = os.path.dirname(os.path.dirname(os.path.dirname(script_dir)))
-                    models_path = os.path.join(pyto_root, "Models")
-                    candidate_path = os.path.join(models_path, model_name, stl_file)
-                    if os.path.exists(candidate_path):
-                        stl_path = candidate_path
-                    else:
-                        candidate_path = os.path.join(models_path, model_name, f"{model_name}.STL")
-                        if os.path.exists(candidate_path):
-                            stl_path = candidate_path
-
-            if not stl_path:
-                print(f"Error: STL file not found: {stl_file}")
-                print(f"Tried searching in project directory and in ../Models/{os.path.basename(os.path.dirname(project_file))}/")
-                return False
-
-            print(f"Using STL file: {stl_path}")
-
-            n_elements = project_data.get('analysis_settings', {}).get('n_elements', 10000)
-
-            # Check for valid structural BCs
-            has_structural = False
-            if 'structuralBC' in project_data:
-                bc = project_data['structuralBC']
-                if bc.get('fixed_faces_indices') or bc.get('load_faces_indices'):
-                    has_structural = True
-
-            # Check for valid thermal BCs
-            has_thermal = False
-            if 'thermalBC' in project_data:
-                tbc = project_data['thermalBC']
-                if tbc.get('fixed_temps') or tbc.get('heat_sources') or tbc.get('total_heat_sources'):
-                    # Only solve if at least one BC list is non-empty
-                    if (tbc.get('fixed_temps') and len(tbc.get('fixed_temps')) > 0) or \
-                    (tbc.get('heat_sources') and len(tbc.get('heat_sources')) > 0) or \
-                    (tbc.get('total_heat_sources') and len(tbc.get('total_heat_sources')) > 0):
-                        has_thermal = True
-
-            if output_dir is None:
-                output_dir = os.path.join(os.path.dirname(project_file), "results")
-
-            if has_structural:
-                results = self.execute_structural_analysis(project_data, stl_path, n_elements, output_dir)
-                print(f"Time: {results['solution_time']:.2f} s")
-                print(f"Maximum deformation: {results['max_displacement']:.4e}")
-                print(f"Maximum von Mises stress: {results['max_stress']:.4e}")
-
-            if has_thermal:
-                results = self.execute_thermal_analysis(project_data, stl_path, n_elements, output_dir)
-                print(f"Time: {results['solution_time']:.2f} s")
-                print(f"Temperature range: {results['min_temperature']:.2f}K to {results['max_temperature']:.2f}K")
-
-            if not has_structural and not has_thermal:
-                print("No valid boundary conditions found for structural or thermal analysis.")
-
-            return True
+            return run_project(project_file, output_dir)
         except Exception as e:
             print(f"Error executing project: {e}")
-            import traceback
             traceback.print_exc()
-            return False
+            return None
 
     @classmethod
     def run_from_cli(cls):
         parser = argparse.ArgumentParser(description="Execute PyTO project file")
         parser.add_argument("project", help="Path to .pyto project file")
         parser.add_argument("--output", type=str, help="Output directory for results")
-
         args = parser.parse_args()
-
         if not os.path.exists(args.project):
             print(f"Error: Project file not found: {args.project}")
             sys.exit(1)
+        sys.exit(0 if cls().execute_project(args.project, args.output) else 1)
 
-        manager = cls()
-        success = manager.execute_project(args.project, args.output)
-        sys.exit(0 if success else 1)
 
 def execute_all_projects_in_models():
-    script_dir = os.path.dirname(os.path.abspath(__file__))
-    # 3x dirname (was 1x before this file moved from src/ to src/pyto/io/ in
-    # Phase 6): script_dir -> pyto -> src -> repo root.
-    models_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(script_dir))), "Models")
-    # Search recursively for all .pyto files
+    models_dir = os.path.join(REPO_ROOT, "Models")
     pyto_files = glob.glob(os.path.join(models_dir, "**", "*.pyto"), recursive=True)
     print(f"Found {len(pyto_files)} project files in {models_dir}")
     manager = ProjectManager()
     for project_file in pyto_files:
         print(f"\n--- Executing project: {project_file} ---")
         manager.execute_project(project_file)
+
 
 if __name__ == "__main__":
     # If no arguments, run all projects in ../Models

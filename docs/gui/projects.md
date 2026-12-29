@@ -20,13 +20,40 @@ A `.pyto` file is JSON:
 | `material_data` | material properties (SI) and the chosen name |
 | `structuralBC`, `thermalBC` | loads and supports: the picked STL triangles, picked node positions, box regions and their values |
 | `body_force` | the acceleration, if any |
-| `topopt_constraints` | TopOpt Options (symmetry, extrusion, cyclic symmetry, keep fixed faces) |
+| `topopt_options` | TopOpt Options (symmetry, extrusion, cyclic symmetry, keep fixed faces) |
 | `optimization` | the formulation from TopOpt Execute, as an `OptimizationSpec` (objective, constraints, method, gradient, filter, Heaviside) |
 | `analysis_settings` | element count and solver |
 
 The mesh and results are **not** stored. After loading, click **Generate Mesh**, then analyse or optimize again. The optimized design is written separately, as a VTU (and an STL after post-processing) next to the STL.
 
 **Older projects** (before the TopOpt Execute tabs) load fine. Their performance limits become constraint rows, switched off, so you can review them before use.
+
+## Run a project without the GUI
+```
+python -m pyto.io.project_manager project.pyto [--output DIR]
+```
+This meshes the part, solves the full design, and runs the topology optimization if the project has an `optimization` entry (MMA only). It writes `results.json` to `DIR` (default: `results/` next to the project): units, mesh size, the number of nodes in each selection, and the analysis maxima. For an optimization it also holds the success flag, message and stop reason, the formulation with the aggregate (mean or p-norm) of each displacement or temperature, and the objective, volume fraction and each constraint (with its limit) for both the last iterate (grey) and the final (0/1) design. The final density is written to `design.vtu`. Python-function formulations are refused. Thermo-structural optimization isn't available here yet.
+
+**Units.** Every value is SI: m, N, Pa, kg/m³, K, W, m/s². STL coordinates are read as metres. `settings.unit_system` only changes what the GUI displays (and the area unit of a heat flux, as in the GUI). Temperatures are used as typed, in `settings.temperature_unit` (kelvin by default), and `results.json` reports them in that unit. The optional key `"units": "SI"` states this; any other value is an error.
+
+A project can also be written by hand, without an STL:
+
+| Key | Content |
+|---|---|
+| `geometry` | `{"box": {"size": [Lx, Ly, Lz], "elements": [nx, ny, nz]}}` instead of `stl_file_path`; without `elements`, about `analysis_settings.n_elements` elements |
+| `selections` | named node sets, e.g. `{"Left": {"normal": [-1, 0, 0]}, "Tip": {"box": [[0.2, 0, 0], [0.2, 0.01, 0.01]]}}`; usable in the formulation, e.g. `Displacement(Tip, y, mean)` |
+| `structuralBC.supports` | `[{"selection": "Left", "type": "Fixed XYZ"}]`; type `Fixed XYZ`, `Fixed X`, `Fixed Y` or `Fixed Z` |
+| `structuralBC.loads` | `[{"selection": "Tip", "force": [0, -1000, 0]}]`; the total force, shared equally by the nodes |
+| `thermalBC` | `fixed_temps` (`temperature`), `total_heat_sources` (`total_heat`, W), `heat_sources` (`heat_flux`, STL triangles only) |
+
+A selection, support, load or thermal entry gives its nodes by `selection` (a name), or with these keys. The keys are combined, and the nodes are always surface nodes of the mesh:
+- `box`: `[[xmin, ymin, zmin], [xmax, ymax, zmax]]`, widened by 0.8 of the smallest element size. A face is a flat box.
+- `normal`: `[nx, ny, nz]`, the faces whose outward normal is within 60° of it. Used alone, it selects all such faces. With other keys, it keeps only their nodes on such faces.
+- `triangles`, `points`, `regions`: STL triangles, picked positions and box regions, as the GUI saves them.
+
+The runner also names the nodes `Support1`, `Supports`, `Load1`, `Loads`, `FixedTemp1` and `HeatSource1`, as the GUI does. With **Keep fixed faces** on, `FixedFaces` holds the surface elements that touch a support. A selection with no node is an error.
+
+Example: `docs/examples/box_cantilever.pyto` (a cantilever beam with compliance minimized at volume fraction 0.5). The GUI can't open box projects.
 
 ## Safety
 A formulation that uses **Python function...** stores only the file path and function name. Loading the project doesn't run it; running the optimization asks for confirmation first, because that executes the file.

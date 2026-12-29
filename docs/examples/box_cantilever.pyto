@@ -1,0 +1,20 @@
+{
+  "units": "SI",
+  "geometry": {"box": {"size": [0.2, 0.1, 0.01], "elements": [40, 20, 2]}},
+  "analysis_settings": {"solver_type": "PARDISO"},
+  "material_data": {"name": "Steel", "young_modulus": 2.1e11, "poisson_ratio": 0.3, "density": 7850.0,
+                    "yield_strength": 2.5e8},
+  "selections": {
+    "Left": {"normal": [-1, 0, 0]},
+    "Tip": {"box": [[0.2, 0.0, 0.0], [0.2, 0.01, 0.01]]}
+  },
+  "structuralBC": {
+    "supports": [{"selection": "Left", "type": "Fixed XYZ"}],
+    "loads": [{"selection": "Tip", "force": [0.0, -1000.0, 0.0]}]
+  },
+  "optimization": {
+    "objective": {"expression": "Compliance()", "sense": "minimize"},
+    "constraints": [{"expression": "VolumeFraction()", "op": "<=", "bound": 0.5}],
+    "method": {"name": "MMA", "max_iterations": 40, "move_limit": 0.2}
+  }
+}

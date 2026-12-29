@@ -1,0 +1,132 @@
+"""Headless project runner (pyto.io.project_manager) and the selection keys (pyto.core.selections)."""
+import copy
+import json
+import os
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pyto.core.hex_mesher import HexMesher
+from pyto.core.selections import node_set, outward_face_nodes
+from pyto.io import project_manager as pm
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXAMPLE = os.path.join(REPO, "docs", "examples", "box_cantilever.pyto")
+
+
+def _grid(nel=(4, 3, 2)):
+    mesh = HexMesher()
+    mesh.grid_mesh(num_elems=nel, elem_size=(1.0, 1.0, 1.0))
+    return mesh
+
+
+def _nodes(mesh, entry):
+    b = mesh.get_boundary_nodes()
+    return node_set(entry, mesh, b, mesh.node_xyz[b], 0.8)
+
+
+def _write(tmp_path, data, name="p.pyto"):
+    path = tmp_path / name
+    path.write_text(json.dumps(data))
+    return str(path)
+
+
+def test_box_and_normal_select_the_expected_nodes():
+    mesh = _grid()                                                        # 4 x 3 x 2 unit cubes
+    assert len(_nodes(mesh, {"normal": [-1, 0, 0]})) == 4 * 3             # the x = 0 face
+    assert len(_nodes(mesh, {"box": [[0, 0, 0], [0, 3, 2]]})) == 4 * 3    # the same face as a flat box
+    assert len(_nodes(mesh, {"normal": [1, 1, 0]})) == 12 + 15 - 3        # x = 4 and y = 3 faces, shared edge once
+    # a box narrows a normal: the y = 0 face, only its nodes on the x = 0 face (one edge)
+    assert len(_nodes(mesh, {"box": [[0, 0, 0], [4, 0, 2]], "normal": [-1, 0, 0]})) == 3
+    assert np.all(mesh.node_xyz[_nodes(mesh, {"normal": [0, 0, 1]}), 2] == 2.0)
+
+
+def test_normal_finds_reentrant_faces():
+    full = _grid((2, 2, 1))                                               # drop element (1, 1): an L shape
+    l_shape = SimpleNamespace(elemArray=full.elemArray[:3], node_xyz=full.node_xyz, elem_size=full.elem_size)
+    nodes = outward_face_nodes(l_shape, [1, 0, 0])
+    xy = {tuple(p) for p in full.node_xyz[nodes][:, :2]}
+    assert xy == {(2, 0), (2, 1), (1, 1), (1, 2)} and len(nodes) == 8     # outer face at x = 2, inner one at x = 1
+
+
+def test_supports_loads_and_errors(tmp_path):
+    data = {"geometry": {"box": {"size": [4, 3, 2], "elements": [4, 3, 2]}},
+            "selections": {"Left": {"normal": [-1, 0, 0]}, "Corner": {"points": [[4, 3, 2]]}},
+            "structuralBC": {"supports": [{"selection": "Left", "type": "Fixed XYZ"},
+                                          {"box": [[4, 0, 0], [4, 3, 0]], "type": "Fixed Z"}],
+                             "loads": [{"selection": "Corner", "force": [0, -10, 0]},
+                                       {"box": [[4, 0, 2], [4, 3, 2]], "force": [3, 0, 0]}]}}
+    mesh, stl = pm.build_mesh(data, str(tmp_path / "p.pyto"))
+    sel, supports, loads, fixed_temps, heat = pm.boundary_conditions(data, mesh, stl)
+    assert [len(sel[k]["nodes"]) for k in ("Left", "Corner", "Support1", "Support2", "Load1", "Load2")] == [12, 1, 12, 4, 1, 4]
+    bc = pm.structural_bc(mesh, supports, loads)
+    assert len(bc.fixed_dofs) == 3 * 12 + 4
+    assert np.allclose(bc.force.reshape(-1, 3).sum(axis=0), [3, -10, 0])  # totals are kept
+    assert not fixed_temps and not heat
+
+    bad = copy.deepcopy(data)
+    bad["structuralBC"]["loads"][0]["selection"] = "Tip"
+    with pytest.raises(ValueError, match="Unknown selection"):
+        pm.boundary_conditions(bad, mesh, stl)
+    bad = copy.deepcopy(data)
+    bad["selections"]["Left"] = {"box": [[10, 10, 10], [11, 11, 11]]}
+    with pytest.raises(ValueError, match="selects no surface node"):
+        pm.boundary_conditions(bad, mesh, stl)
+    bad = copy.deepcopy(data)
+    bad["units"] = "IPS"
+    with pytest.raises(ValueError, match="SI values only"):
+        pm.run_project(_write(tmp_path, bad))
+
+
+def test_box_example_runs_analysis_and_optimization(tmp_path):
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [12, 6, 1]
+    data["optimization"]["method"]["max_iterations"] = 5
+    out = tmp_path / "out"
+    res = pm.run_project(_write(tmp_path, data), str(out))
+    assert res["units"]["force"] == "N" and res["elements"] == 72
+    assert res["selections"]["Left"] == 7 * 2 and res["selections"]["Tip"] > 0
+    assert res["structural"]["max_displacement"] > 0
+    opt = res["optimization"]
+    assert opt["formulation"]["physics"] == "structural" and 1 <= opt["iterations"] <= 5
+    c = opt["constraints"][0]
+    assert c["expression"] == "VolumeFraction()" and c["op"] == "<=" and c["limit"] == 0.5
+    assert set(c) >= {"last_iterate", "final_design", "met"} and set(opt["objective"]) == {"last_iterate", "final_design"}
+    assert isinstance(opt["final_design_is_binary"], bool) and opt["stop_reason"] in ("converged", "iteration limit")
+    assert (out / "design.vtu").exists()
+    assert json.load(open(out / "results.json")) == json.loads(json.dumps(res))
+
+
+def test_thermal_box_optimization(tmp_path):
+    data = {"units": "SI", "geometry": {"box": {"size": [0.1, 0.1, 0.01], "elements": [10, 10, 1]}},
+            "material_data": {"thermal_conductivity": 50.0},
+            "selections": {"Sink": {"box": [[0, 0.04, 0], [0, 0.06, 0.01]]}, "Top": {"normal": [0, 0, 1]}},
+            "thermalBC": {"fixed_temps": [{"selection": "Sink", "temperature": 300.0}],
+                          "total_heat_sources": [{"selection": "Top", "total_heat": 10.0}]},
+            "optimization": {"objective": {"expression": "Compliance()"},
+                             "constraints": [{"expression": "VolumeFraction()", "op": "<=", "bound": 0.4}],
+                             "method": {"name": "MMA", "max_iterations": 3}}}
+    res = pm.run_project(_write(tmp_path, data), str(tmp_path / "out"))
+    assert "structural" not in res and res["thermal"]["max_temperature"] > 300.0
+    assert res["thermal"]["min_temperature"] == pytest.approx(300.0)
+    assert res["optimization"]["formulation"]["physics"] == "thermal"
+
+
+def test_gui_saved_project_analysis(tmp_path):
+    """A project saved by the GUI (STL faces as triangle indices) still runs."""
+    src = os.path.join(REPO, "Models", "Cantilever", "CantileverMidLoad.pyto")
+    data = json.load(open(src))
+    data["stl_file_path"] = os.path.join(os.path.dirname(src), data["stl_file_path"])
+    data["analysis_settings"]["n_elements"] = 2000
+    res = pm.run_project(_write(tmp_path, data), str(tmp_path / "out"))
+    assert res["selections"]["Support1"] > 0 and res["selections"]["Load1"] > 0
+    assert res["structural"]["max_displacement"] > 0 and "optimization" not in res
+
+
+def test_aggregates_are_stated():
+    assert pm.aggregates("Displacement(Tip, y) / 1e-3 + Temperature(All, pnorm)") == \
+        {"Displacement(Tip, y)": "mean", "Temperature(All, pnorm)": "pnorm"}
+    assert pm.aggregates("Displacement(Tip, magnitude, aggregate=sum)") == {"Displacement(Tip, magnitude, aggregate=sum)": "sum"}
+    assert pm.aggregates("Compliance()") == {}
+

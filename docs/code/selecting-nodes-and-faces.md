@@ -53,6 +53,17 @@ nodes = mesh.get_nodes_on_triangles(right_face)      # mesh nodes within ~0.7 el
 ```
 On `Models/Cantilever/Cantilever.STL` with 3000 elements, this gives 8 triangles and 75 nodes on the x = 2 m face.
 
+## By box and outward normal
+`pyto.core.selections.node_set` selects surface nodes from the same keys a project file uses (`box`, `normal`, `points`, `regions`, `triangles`; see [Projects](../gui/projects.md#run-a-project-without-the-gui)):
+```python
+from pyto.core.selections import node_set
+b = mesh.get_boundary_nodes()
+tol = 0.8 * min(mesh.elem_size)
+left = node_set({"normal": [-1, 0, 0]}, mesh, b, mesh.node_xyz[b], tol)                  # every face looking towards -x
+tip = node_set({"box": [[0.2, 0, 0], [0.2, 0.01, 0.01]]}, mesh, b, mesh.node_xyz[b], tol)
+```
+The normal uses the voxel faces, so it also finds inner faces of a part (a step, a hole wall), not only the bounding box.
+
 ## Elements
 | Goal | Code |
 |---|---|

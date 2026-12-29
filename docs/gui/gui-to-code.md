@@ -2,6 +2,8 @@
 
 This page shows how to take a problem set up in the GUI into a Python script: to run variations, sweeps or larger meshes, or to extend it. It is for users moving from clicking to coding.
 
+To run a saved project as it is, without writing code, use `python -m pyto.io.project_manager project.pyto`; see [Projects](projects.md#run-a-project-without-the-gui).
+
 ## What carries over directly: the formulation
 The GUI's objective, constraints, method and settings are an `OptimizationSpec`, saved in the project file under `"optimization"`:
 ```python
