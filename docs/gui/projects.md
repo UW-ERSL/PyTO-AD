@@ -53,6 +53,8 @@ A selection, support, load or thermal entry gives its nodes by `selection` (a na
 
 The runner also names the nodes `Support1`, `Supports`, `Load1`, `Loads`, `FixedTemp1` and `HeatSource1`, as the GUI does. With **Keep fixed faces** on, `FixedFaces` holds the surface elements that touch a support. A selection with no node is an error.
 
+For scripts and agents, `python -m pyto.agent validate|analyze|optimize project.pyto` prints one JSON reply on stdout and logs each call; see `AGENTS.md` in the repository root.
+
 Example: `docs/examples/box_cantilever.pyto` (a cantilever beam with compliance minimized at volume fraction 0.5). The GUI can't open box projects.
 
 ## Safety

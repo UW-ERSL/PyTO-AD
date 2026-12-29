@@ -25,7 +25,7 @@ PYTHONPATH=src MPLBACKEND=Agg PYVISTA_OFF_SCREEN=true QT_QPA_PLATFORM=offscreen 
 | `test_spec.py` | `OptimizationSpec`: validation, compilation, normalization, JSON round trip, progress labels |
 | `test_user_defined_qoi.py` | Python-function objectives and constraints: gradients, error messages, driver support |
 | `test_capabilities.py` | method support rules, gradient check, cost estimate |
-| `test_project_manager.py` | the project runner: box geometry, selections by box and normal, supports and loads, analysis and optimization from a `.pyto` file, a GUI-saved project, stated aggregates |
+| `test_project_manager.py` | the project runner and `python -m pyto.agent`: box geometry, selections by box and normal, supports and loads, analysis and optimization from a `.pyto` file, a GUI-saved project, stated aggregates, the JSON-only stdout, exit codes and call log |
 | `test_manual_sensitivities.py` | analytical gradients vs autograd, full MMA runs both ways, `GRADIENT_METHOD`, and the AD-vs-analytical benchmark script |
 | `test_drivers_smoke.py` | each driver runs a few iterations and improves the objective |
 | `test_thermoelastic.py` | thermal force, coupled solve and its gradients |

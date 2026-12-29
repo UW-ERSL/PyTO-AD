@@ -9,6 +9,7 @@ import pytest
 
 from pyto.core.hex_mesher import HexMesher
 from pyto.core.selections import node_set, outward_face_nodes
+from pyto import agent
 from pyto.io import project_manager as pm
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -130,3 +131,30 @@ def test_aggregates_are_stated():
     assert pm.aggregates("Displacement(Tip, magnitude, aggregate=sum)") == {"Displacement(Tip, magnitude, aggregate=sum)": "sum"}
     assert pm.aggregates("Compliance()") == {}
 
+
+def test_agent_cli(tmp_path, capsys):
+    """stdout holds only the JSON reply; exit 0 done, 1 error, 2 optimization not successful; calls are logged."""
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [12, 6, 1]
+    data["optimization"]["method"]["max_iterations"] = 5
+    data["optimization"]["constraints"].append({"expression": "Displacement(Tip, y)", "op": "<=", "bound": 1.0})
+    out = tmp_path / "out"
+
+    assert agent.main(["validate", _write(tmp_path, data), "--output", str(out)]) == 0
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["ok"] and reply["result"]["analyses"] == ["structural"]
+    assert reply["result"]["formulation"]["aggregates"] == {"Displacement(Tip, y)": "mean"}
+    assert not (out / "results.json").exists()                           # validate solves and writes nothing
+
+    data["optimization"]["constraints"].append({"expression": "VolumeFraction()", "op": ">=", "bound": 0.6})
+    assert agent.main(["optimize", _write(tmp_path, data), "--output", str(out)]) == 2      # infeasible
+    reply = json.loads(capsys.readouterr().out)
+    assert reply["ok"] and not reply["result"]["optimization"]["success"]
+    assert "not met" in reply["result"]["optimization"]["message"]
+
+    del data["optimization"]
+    assert agent.main(["optimize", _write(tmp_path, data), "--output", str(out)]) == 1
+    reply = json.loads(capsys.readouterr().out)
+    assert not reply["ok"] and "no 'optimization'" in reply["error"]
+    calls = [json.loads(l) for l in open(out / "agent_calls.jsonl")]
+    assert [c["command"] for c in calls] == ["validate", "optimize", "optimize"] and calls[-1]["traceback"]
