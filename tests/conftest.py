@@ -108,3 +108,14 @@ def thermal_KE(thermal_problem):
             mat_prop.thermal_conductivity, mesh.elem_size
         )
     )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def gui_settings_in_a_temporary_folder(tmp_path_factory):
+    """The GUI tests keep the GUI's settings (window size, last folder) out of the user's own."""
+    try:
+        from PyQt5 import QtCore
+    except ImportError:
+        return
+    QtCore.QSettings.setPath(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope,
+                             str(tmp_path_factory.mktemp("gui_settings")))

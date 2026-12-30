@@ -5,7 +5,7 @@ This page introduces the PyTO desktop application: its layout, the order of work
 Start it with `python run_gui.py` from the repository folder; see [Installation](../getting-started/installation.md).
 
 ## Layout
-- **Sidebar (left):** the steps, top to bottom. Each has an icon:
+- **Sidebar (right):** the steps, top to bottom. Each has an icon:
 
   | Icon | Meaning |
   |---|---|
@@ -13,10 +13,12 @@ Start it with `python run_gui.py` from the repository folder; see [Installation]
   | check mark | done |
   | cross | waiting for an earlier step |
 
-  Steps stay disabled until what they need exists: Material needs a geometry, loads need a material, and so on.
-- **3D view (right):** the part, the loads and supports, the mesh, and results. Rotate with the left mouse button, pan with the middle one, zoom with the wheel.
-- **Message area:** progress and results of every action.
-- **Status bar:** the GUI version.
+  Steps stay disabled (grey) until what they need exists: Material needs a geometry, loads need a material, and so on. Hover over a disabled step to see what it needs.
+- **3D view (left):** the part, the loads and supports, the mesh, and results. Rotate with the left mouse button, pan with the middle one, zoom with the wheel.
+- **Message area:** progress and results of every action. Drag the bar above it to make it taller. The window size and this height are kept for the next session.
+- **Status bar:** the PyTO-AD version. **Help** gives the version and links to this guide and the source.
+
+Closing the window asks first while an optimization runs, or when the part has changes that aren't saved in a project. A long action (meshing, an analysis, a check) shows the busy cursor. An unexpected error opens a message box with the details instead of closing the GUI.
 
 > TODO (screenshot): the main window with the sidebar and a loaded part.
 
@@ -35,6 +37,7 @@ Start it with `python run_gui.py` from the repository folder; see [Installation]
 | **TopOpt Execute** | TopOpt Execute | objective, constraints, method, gradient; validate; optimize | [Optimization setup](optimization-setup.md) |
 | **TopOpt Postprocess** | TopOpt Postprocess | smooth STL of the result; tetrahedral mesh | [Export](../postprocessing/export.md) |
 | **Projects** | Projects | save and load everything | [Projects](projects.md) |
+| **Help** | – | version and links to this guide and the source | – |
 
 ## Physics
 The GUI works out the physics from the loads you apply:

@@ -144,7 +144,6 @@ Errors seen on the way, and their causes:
 | `ImportError ... _spropack ... __DATA/__thread_bss has a zero-fill section type` (from scipy) | pip's SciPy build for Python 3.10 on recent macOS | SciPy from conda-forge (step 3) |
 | `OMP: Error #15: Initializing libomp.dylib, but found libomp.dylib already initialized` | two OpenMP runtimes: pip's PyTorch and conda-forge's | PyTorch from conda-forge (step 3); do not set `KMP_DUPLICATE_LIB_OK`, which may give wrong results |
 | `libc++abi: terminating due to uncaught exception of type std::bad_alloc` when `pyto-gui` starts | PyQt5 5.15.12 or 5.15.13 (installed before PyTO-AD excluded them): they free the program arguments that Qt reads later | `pip install "PyQt5<5.15.12"` |
-| `qt.qpa.fonts: ... missing font family "Segoe UI"` | the GUI asks for a Windows font | nothing to fix: Qt uses another font |
 
 ## Updating
 **A clone (A):**

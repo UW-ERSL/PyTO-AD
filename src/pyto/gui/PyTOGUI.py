@@ -1,5 +1,8 @@
 import sys
 import os
+import math
+import shutil
+import tempfile
 import vtk
 import pyvista as pv
 import numpy as np
@@ -7,7 +10,7 @@ import json
 from collections import defaultdict
 from PyQt5 import QtWidgets, QtCore
 from PyQt5.QtCore import QSize
-from PyQt5.QtGui import QIcon, QPixmap
+from PyQt5.QtGui import QIcon, QPixmap, QValidator
 from pyvistaqt import QtInteractor
 from PyQt5.QtCore import pyqtSignal, QObject
 from pyto.io.stl_reader import STLGeom
@@ -39,6 +42,7 @@ from pyto.io.topopt_stl_recovery import (DEFAULT_GAUSSIAN_SIGMA, DEFAULT_SMOOTHI
 """
 DEFAULT_FONT_SIZE = 32
 # Colours of the 3D view (same palette as the paper figures)
+REPO_URL = "https://github.com/UW-ERSL/PyTO-AD"
 MATERIAL_COLOR = "#90EE90"   # STL geometry and recovered (optimized) STL
 SUPPORT_COLOR = "#0072B2"    # structural supports
 LOAD_COLOR = "#B00000"       # structural force arrows and labels
@@ -47,6 +51,45 @@ DENSITY_CMAP = LinearSegmentedColormap.from_list("pyto_density", ["white", "#3E8
 # open them; Qt's own file dialog works there.
 FILE_DIALOG_OPTIONS = (QtWidgets.QFileDialog.DontUseNativeDialog if sys.platform == "darwin"
                        else QtWidgets.QFileDialog.Options())
+#---------------------------------------------------------------------------
+def gui_settings():
+    """What the GUI keeps between sessions: the window geometry, the log height and the last folder. An INI file
+    in the user's config folder (~/.config/PyTO-AD/PyTO-AD.ini on Linux)."""
+    return QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "PyTO-AD", "PyTO-AD")
+
+
+def file_dialog(parent, title, filters, save=False, name=""):
+    """An open (or save) file dialog that starts in the folder used last. Returns the path, or "" if cancelled."""
+    settings = gui_settings()
+    pick = QtWidgets.QFileDialog.getSaveFileName if save else QtWidgets.QFileDialog.getOpenFileName
+    path, _ = pick(parent, title, os.path.join(settings.value("last_folder", ""), name), filters,
+                   options=FILE_DIALOG_OPTIONS)
+    if path:
+        settings.setValue("last_folder", os.path.dirname(path))
+    return path
+#---------------------------------------------------------------------------
+RESULT_SUFFIXES = (".vtu", "_optimized.stl")      # the design and the recovered part
+
+
+def result_file(main_window, suffix):
+    """Where the GUI keeps a result of the current part (one of RESULT_SUFFIXES), as Ansys Workbench does with its
+    project files. Once the project is saved or loaded: <project folder>/results/<project name><suffix>, as
+    python -m pyto.agent does. Before that: a temporary folder of this session, deleted when the GUI closes, so
+    nothing is written where the user has not chosen. The next run replaces the file."""
+    project = getattr(main_window, "project_path", None)
+    if project:
+        folder, name = os.path.join(os.path.dirname(os.path.abspath(project)), "results"), project
+    else:
+        if not getattr(main_window, "session_results", None):
+            main_window.session_results = tempfile.mkdtemp(prefix="pyto-ad-")
+        folder, name = main_window.session_results, main_window.stl_geom.file_path
+    return os.path.join(folder, os.path.splitext(os.path.basename(name))[0] + suffix)
+#---------------------------------------------------------------------------
+def busy():
+    """Show the wait cursor during a slow action (meshing, an analysis, a check). It is restored once control
+    returns to an event loop: when the action ends or when it opens a message box."""
+    QtWidgets.QApplication.setOverrideCursor(QtCore.Qt.WaitCursor)
+    QtCore.QTimer.singleShot(0, QtWidgets.QApplication.restoreOverrideCursor)
 #---------------------------------------------------------------------------
 def density_snapshot(mesh, threshold=0.01):
     """pyvista mesh of the current design (elements with density > threshold, cell data 'density'), for the
@@ -285,19 +328,19 @@ class MainWindow(QtWidgets.QMainWindow):
     
     #Button configuration with workflow requirements
     BUTTON_CONFIG = [
-        {"name": "Units", "icon": "arrow", "always_enabled": True, "handler": "open_units_window"},
-        {"name": "Geometry", "icon": "arrow", "always_enabled": True, "handler": "open_geometry_window"},
+        {"name": "Units", "icon": "arrow", "handler": "open_units_window"},
+        {"name": "Geometry", "icon": "arrow", "handler": "open_geometry_window"},
         {"name": "Material", "icon": "cross", "requires": "geometry_loaded", "handler": "open_material_window"},
         {"name": "Structural Loads", "icon": "cross", "requires": "material_defined", "handler": "open_structural_loads_window"},
         {"name": "Thermal Loads", "icon": "cross", "requires": "material_defined", "handler": "open_thermal_loads_window"},
         {"name": "Body force", "icon": "cross", "requires": "material_defined", "handler": "open_body_force_window"},
-        {"name": "Display Options", "icon": "arrow", "always_enabled": True, "handler": "open_display_options_window"},
+        {"name": "Display Options", "icon": "arrow", "handler": "open_display_options_window"},
         {"name": "Analysis", "icon": "cross", "requires": "loads_applied", "handler": "open_analysis_window"},
         {"name": "TopOpt Options", "icon": "cross", "requires": "loads_applied", "handler": "open_topopt_options_window"},
         {"name": "TopOpt Execute", "icon": "cross", "requires": "topopt_options_defined", "handler": "open_structural_topopt_window"},
         {"name": "TopOpt Postprocess", "icon": "cross", "requires": "topopt_performed", "handler": "open_topopt_results_window"},
-        {"name": "Projects", "icon": "arrow", "always_enabled": True, "handler": "open_projects_window"},
-        {"name": "Help", "icon": "arrow", "always_enabled": True, "handler": "show_help"}
+        {"name": "Projects", "icon": "arrow", "handler": "open_projects_window"},
+        {"name": "Help", "icon": "arrow", "handler": "show_help"}
     ]
 
     def __init__(self, parent=None):
@@ -307,10 +350,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.init_ui()
         self.setup_visualization()
         self.connect_events()
+        self.session_results = None                # temporary results folder (result_file), made when first needed
+        settings = gui_settings()
+        if settings.value("geometry") is not None:
+            self.restoreGeometry(settings.value("geometry"))
+            self.splitter.restoreState(settings.value("splitter"))
+        self._startup_attrs = set(vars(self))      # what clear_part keeps; anything set later belongs to a part
 
     def init_window(self):
         """Initialize basic window properties"""
-        self.setWindowTitle("PyTO")
+        self.setWindowTitle("PyTO-AD")
         self.resize(*self.WINDOW_SIZE)
 
     def init_state(self):
@@ -335,6 +384,8 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self.topopt_options = None
         self.optimization_spec = None  # OptimizationSpec edited in TopOpt Execute (gui/optimization_setup.py)
+        self.unsaved = False           # a workflow step changed since the project was last saved or loaded
+        self.project_path = None       # the .pyto saved or loaded; its results/ folder holds the results
 
     def create_initial_state(self):
         """Create the initial LivVar state dictionary"""
@@ -408,11 +459,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 border: 1px solid #CCCCCC;
                 text-align: left;
                 padding: 4px;
-                font-family: 'Segoe UI';
                 font-size: 12pt;
             }
             QPushButton:hover {
                 background-color: #F0F0F0;
+            }
+            QPushButton:disabled {
+                color: #A0A0A0;
             }
         """
         
@@ -420,6 +473,7 @@ class MainWindow(QtWidgets.QMainWindow):
             btn = self.create_button(config, button_style)
             sidebar_layout.addWidget(btn)
             self.sidebar_buttons[config["name"]] = btn
+        self.refresh_sidebar()
             
         sidebar_layout.addStretch()
         self.h_layout.addWidget(self.sidebar, stretch=0)
@@ -440,25 +494,33 @@ class MainWindow(QtWidgets.QMainWindow):
         message_layout = QtWidgets.QVBoxLayout(self.message_frame)
         
         self.message_text = QtWidgets.QTextEdit()
-        self.message_text.setFixedHeight(self.MESSAGE_HEIGHT)
+        self.message_text.setMinimumHeight(40)
         self.message_text.setStyleSheet("""
             QTextEdit {
                 background-color: #F0F0F0;
                 color: #000000;
-                font-family: 'Segoe UI';
                 font-size: 10pt;
             }
         """)
         self.message_text.setReadOnly(True)
-        self.message_text.setText("Welcome to PyTO!")
+        self.message_text.setText("Welcome to PyTO-AD!")
         message_layout.addWidget(self.message_text)
         
-        # Add to main layout: the messages, with the PyTO-AD logo next to them, under the sidebar
-        self.main_layout.addLayout(self.h_layout, stretch=4)
-        bottom = QtWidgets.QHBoxLayout()
-        bottom.addWidget(self.message_frame, stretch=1)
-        bottom.addWidget(self.create_logo())
-        self.main_layout.addLayout(bottom, stretch=1)
+        # The 3D view and sidebar above, the messages with the PyTO-AD logo below (under the sidebar); the
+        # splitter between them sets the log height
+        top, bottom = QtWidgets.QWidget(), QtWidgets.QWidget()
+        top.setLayout(self.h_layout)
+        bottom_row = QtWidgets.QHBoxLayout(bottom)
+        bottom_row.setContentsMargins(0, 0, 0, 0)
+        bottom_row.addWidget(self.message_frame, stretch=1)
+        bottom_row.addWidget(self.create_logo())
+        self.splitter = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        self.splitter.addWidget(top)
+        self.splitter.addWidget(bottom)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setSizes([self.WINDOW_SIZE[1] - self.MESSAGE_HEIGHT, self.MESSAGE_HEIGHT])
+        self.main_layout.addWidget(self.splitter)
 
     def create_logo(self):
         """The PyTO-AD logo (logo.png, white letters) on a black panel as wide as the sidebar, sharp on high-DPI
@@ -482,17 +544,12 @@ class MainWindow(QtWidgets.QMainWindow):
             QStatusBar {
                 background-color: #F0F0F0;
                 color: #000000;
-                font-family: 'Segoe UI';
                 font-size: 9pt;
             }
             QStatusBar QLabel { color: #000000; }
         """)
         
-        labels_config = [
-            ("PyTO GUI Version 2026.09. ", ""),
-            ("GUI Build Date 12.06.2025. ", ""),
-            ("Open source under the GNU GPL v3.0 (see LICENSE).", "")
-        ]
+        labels_config = [(f"PyTO-AD {pyto_version()}. Open source under the GNU GPL v3.0 (see LICENSE).", "")]
         
         for text, style in labels_config:
             label = QtWidgets.QLabel(text)
@@ -539,49 +596,117 @@ class MainWindow(QtWidgets.QMainWindow):
             font="arial"
         )
 
-    def handle_button_click(self, config):
-        """button click handler"""
-        if not self.check_button_availability(config):
+    def clear_part(self):
+        """Forget the current part before another STL or project is loaded: its loads, picks, material, mesh,
+        analysis and TopOpt results, and the windows that hold them (everything set since start-up except the
+        units, the mesh settings and the display options), and clear the 3D view."""
+        keep = {"_startup_attrs", "settings", "analysis_settings", "mesh_elements", "_display_options_dialog"}
+        for name in set(vars(self)) - self._startup_attrs - keep:
+            value = vars(self).pop(name)
+            if isinstance(value, QtWidgets.QWidget):
+                try:
+                    value.close()
+                    value.deleteLater()
+                except RuntimeError:                   # Qt already deleted it
+                    pass
+        settings = self.settings
+        self.init_state()
+        self.settings = settings
+        self.plotter.clear_actors()
+        self.plotter.reset_camera()
+        self.plotter.disable_picking()
+        if self.plotter.iren:                          # None off screen (tests): nothing to click
+            self.plotter.iren.remove_observers("RightButtonPressEvent")
+        for config in self.BUTTON_CONFIG:
+            self.set_sidebar_icon(config["name"], config["icon"])
+
+    def load_stl(self, file_path, how="Geometry loaded"):
+        """Make the STL at file_path the part, after clearing the old one (clear_part). A file that can't be read
+        or holds no triangles is refused, and the current part stays. Returns whether it was loaded."""
+        if self.run_in_progress():
+            QtWidgets.QMessageBox.warning(self, "Optimization running", "Stop the optimization before loading a part.")
+            return False
+        busy()
+        try:
+            stl_geom = STLGeom(file_path)
+            if len(stl_geom.mesh.vectors) == 0:
+                raise ValueError("no triangles found; is it an STL file?")
+        except Exception as e:
+            QtWidgets.QMessageBox.warning(self, "Cannot load the STL", f"{os.path.basename(file_path)}: {e}")
+            return False
+        self.clear_part()
+        stl_geom.plotGeometry(show_edges=False, show_axes=True, show_bounding_box=False, plotter=self.plotter,
+                              color=MATERIAL_COLOR)
+        self.stl_geom = stl_geom
+        self.update_geometry_info_text()
+        if self.plotter.iren:                          # None off screen (tests): nothing to click
+            picker = pv._vtk.vtkCellPicker()
+            picker.SetTolerance(1e-8)
+            self.plotter.enable_point_picking(callback=self.on_left_button_press, use_picker=True, picker=picker,
+                                              show_message=False, left_clicking=True, show_point=False)
+            self.plotter.iren.add_observer("RightButtonPressEvent", self.on_right_button_press)
+        self.update_LivVar('geometry_loaded', True)
+        self.set_sidebar_icon("Geometry", "check")
+        self.set_sidebar_icon("Material", "arrow")
+        self.setWindowTitle(f"PyTO-AD \u2014 {os.path.basename(file_path)}")
+        self.message_text.append(f"{how}: {os.path.basename(file_path)}")
+        return True
+
+    def run_in_progress(self):
+        """Whether an optimization is still running (its worker thread is alive, also just after Stop)."""
+        thread = getattr(getattr(self, "structural_topopt_window", None), "optimization_thread", None)
+        return bool(thread and thread.is_alive())
+
+    def closeEvent(self, event):
+        """Ask before quitting during a run or with changes that are not saved in a project; keep the window's
+        size and log height for the next session."""
+        question = ("An optimization is running. Quit anyway? The run is lost." if self.run_in_progress() else
+                    "Quit PyTO-AD? Changes and results since the project was last saved are lost (Projects \u2192 Save)."
+                    if self.unsaved and self.stl_geom else None)
+        if question and QtWidgets.QMessageBox.question(
+                self, "Quit PyTO-AD", question, QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No) != QtWidgets.QMessageBox.Yes:
+            event.ignore()
             return
-            
+        settings = gui_settings()
+        settings.setValue("geometry", self.saveGeometry())
+        settings.setValue("splitter", self.splitter.saveState())
+        if self.session_results:
+            shutil.rmtree(self.session_results, ignore_errors=True)
+        event.accept()
+
+    def handle_button_click(self, config):
+        """Open a sidebar step (refresh_sidebar keeps the steps that are not ready disabled)."""
         handler_method = getattr(self, config["handler"], None)
         if handler_method and callable(handler_method):
             handler_method()
         else:
             self.show_coming_soon()
 
-    def check_button_availability(self, config):
-        """Check if button is available based on workflow state"""
-        if config.get("always_enabled", False):
-            return True
-            
-        requirement = config.get("requires")
-        if not requirement:
-            return True
-            
-        if requirement == "loads_applied":
-            loads_ready = (self.LivVar['structural_loads']['applied'] or 
-                        self.LivVar['thermal_loads']['applied'])
-            if not loads_ready:
-                self.show_workflow_warning("Please apply structural or thermal loads first.")
-                return False
-        elif requirement == "topopt_options_defined":
-            if not self.LivVar.get('topopt', {}).get('options_defined', False):
-                self.show_workflow_warning("Please define topology optimization options first.")
-                return False
-        elif requirement in ["material_defined", "geometry_loaded"]:
-            if not self.LivVar.get(requirement, False):
-                self.show_workflow_warning(f"Please complete {requirement.replace('_', ' ')} first.")
-                return False
-                
-        return True
+    def missing_requirement(self, config):
+        """What a sidebar step needs before it can open (the tooltip of its disabled button), or None if ready."""
+        requirement, state = config.get("requires"), self.LivVar
+        if requirement == "geometry_loaded" and not state["geometry_loaded"]:
+            return "Load a geometry first (Geometry)."
+        if requirement == "material_defined" and not state["material_defined"]:
+            return "Define the material first (Material)."
+        if requirement == "loads_applied" and not (state["structural_loads"]["applied"] or
+                                                   state["thermal_loads"]["applied"]):
+            return "Apply structural loads (a support and a force) or thermal loads first."
+        if requirement == "topopt_options_defined" and not state["topopt"]["options_defined"]:
+            return "Set the TopOpt Options first."
+        return None
 
-    def show_workflow_warning(self, message):
-        """Show workflow warning message"""
-        QtWidgets.QMessageBox.warning(self, "Workflow Error", message)
+    def refresh_sidebar(self):
+        """Enable the sidebar steps that are ready and disable the others, with what they need as tooltip."""
+        for config in self.BUTTON_CONFIG:
+            missing = self.missing_requirement(config)
+            self.sidebar_buttons[config["name"]].setEnabled(missing is None)
+            self.sidebar_buttons[config["name"]].setToolTip(missing or "")
 
     def update_LivVar(self, key, value=True):
         """Update state and trigger UI updates"""
+        self.unsaved = True
         self.set_nested_value(self.LivVar, key.split('.'), value)
         self.handle_state_change(key, value)
 
@@ -689,10 +814,11 @@ class MainWindow(QtWidgets.QMainWindow):
         return QIcon(icon_file) if os.path.exists(icon_file) else QIcon()
 
     def set_sidebar_icon(self, button_text, icon_type):
-        """Update sidebar button icon"""
+        """Update a sidebar button's icon, and which steps are enabled (every workflow change ends here)."""
         btn = self.sidebar_buttons.get(button_text)
         if btn:
             btn.setIcon(self.get_icon(icon_type))
+        self.refresh_sidebar()
 
 
     def update_highlights(self):
@@ -1044,8 +1170,13 @@ class MainWindow(QtWidgets.QMainWindow):
                                          "This feature will be implemented soon.")
 
     def show_help(self):
-        QtWidgets.QMessageBox.information(self, "Help", 
-                                         "PyTO Help documentation will be available soon.")
+        """About PyTO-AD, with links to the GUI guide and the source."""
+        QtWidgets.QMessageBox.about(
+            self, "PyTO-AD",
+            f"<b>PyTO-AD</b> {pyto_version()}<br>Python Topology Optimization with Automatic Differentiation<br><br>"
+            f'GUI guide: <a href="{REPO_URL}/blob/main/docs/gui/overview.md">docs/gui</a><br>'
+            f'Source and documentation: <a href="{REPO_URL}">{REPO_URL[8:]}</a><br><br>'
+            "Open source under the GNU GPL v3.0.")
 #---------------------------------------------------------------------------
 class Settings:
     def __init__(self):
@@ -1231,118 +1362,37 @@ class GeometryWindow(QtWidgets.QDialog):
         layout.addWidget(load_btn)
 
 
-        get_stl_btn = QtWidgets.QPushButton("Get STL from SolidWorks")
-        get_stl_btn.clicked.connect(self.get_stl_from_solidworks)
-        layout.addWidget(get_stl_btn)
+        if sys.platform == "win32":             # SolidWorks runs on Windows only
+            get_stl_btn = QtWidgets.QPushButton("Get STL from SolidWorks")
+            get_stl_btn.clicked.connect(self.get_stl_from_solidworks)
+            layout.addWidget(get_stl_btn)
 
         close_btn = QtWidgets.QPushButton("Close")
         close_btn.clicked.connect(self.close)
         layout.addWidget(close_btn)
 
     def load_geometry(self):
-        """Load STL geometry (always clears and reloads)"""
-        file_path, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self,
-            "Select STL File",
-            "",
-            "STL Files (*.stl *.STL);;All Files (*)",
-            options=FILE_DIALOG_OPTIONS
-        )
-        if file_path:
-            # Clear the plotter completely
-            self.parent.plotter.clear_actors()
-            self.parent.plotter.reset_camera()
-            self.parent.plotter.disable_picking()
-
-            # Clear all stored data
-            self.parent.constrained_triangles.clear()
-            self.parent.constraint_actors.clear()
-            self.parent.constraint_data.clear()
-            self.parent.force_data.clear()
-            self.parent.force_actors.clear()
-            self.parent.material_data = None
-            self.parent.applied_material = None
-            self.parent.highlight_actor = None
-
-            # Create new STL geometry
-            self.stl_geom = STLGeom(file_path)
-
-            # Plot geometry
-            self.stl_geom.plotGeometry(
-                show_edges=False, 
-                show_axes=True, 
-                show_bounding_box=False, 
-                plotter=self.parent.plotter,
-                color=MATERIAL_COLOR
-            )
-
-            # Set geometry reference
-            self.parent.stl_geom = self.stl_geom
-
-            # Use the shared info text update
-            self.parent.update_geometry_info_text()
-
-            # Enable picking
-            picker = pv._vtk.vtkCellPicker()
-            picker.SetTolerance(1e-8)
-            self.parent.plotter.enable_point_picking(
-                callback=self.parent.on_left_button_press,
-                use_picker=True,
-                picker=picker,  
-                show_message=False,
-                left_clicking=True,
-                show_point=False
-            )
-
-            # Add right-click observer
-            self.parent.plotter.iren.add_observer("RightButtonPressEvent", self.parent.on_right_button_press)
-
-            # Update LivVar
-            self.parent.update_LivVar('geometry_loaded', True)
-
-            # Update sidebar icons
-            self.parent.set_sidebar_icon("Geometry", "check")
-            self.parent.set_sidebar_icon("Material", "arrow")
-
-            # Success message
-            self.parent.message_text.append(f"Geometry loaded: {os.path.basename(file_path)}")
-
+        """Choose an STL file and make it the part (MainWindow.load_stl)."""
+        file_path = file_dialog(self, "Select STL File", "STL Files (*.stl *.STL);;All Files (*)")
+        if file_path and self.parent.load_stl(file_path):
             self.close()
 
     def get_stl_from_solidworks(self):
-        """Get STL from currently open SolidWorks part using solidworks_interface.py"""
-
-        if 'SolidWorksInterface' not in globals():
-            return
-        
+        """Save the part open in SolidWorks as an STL (Windows, with SolidWorks and pypiwin32) and load it."""
         try:
-            sw_cls = globals().get('SolidWorksInterface')
-            if sw_cls is None:
-                return
-            sw = sw_cls()
-            stl_geom = sw.getSTL()
-            if not stl_geom:
-                QtWidgets.QMessageBox.warning(self, "SolidWorks Error", "Failed to get STL from SolidWorks.")
-                return
-            # Plot and set in parent
-            stl_geom.plotGeometry(show_edges=False, show_axes=True, show_bounding_box=False, plotter=self.parent.plotter,
-                               color=MATERIAL_COLOR)
-            self.parent.stl_geom = stl_geom
-
-            # Use the shared info text update
-            self.parent.update_geometry_info_text()
-
-            self.parent.plotter.disable_picking()
-            self.parent.plotter.enable_point_picking(callback=self.parent.on_left_button_press, use_picker=True, 
-                                                    picker='cell', show_message=False, left_clicking=True, show_point=False)
-            self.parent.plotter.iren.add_observer("RightButtonPressEvent", self.parent.on_right_button_press)
-            self.parent.update_LivVar('geometry_loaded', True)
-            self.parent.set_sidebar_icon("Geometry", "check")
-            self.parent.set_sidebar_icon("Material", "arrow")
-            self.parent.message_text.append("STL geometry loaded from SolidWorks.")
-        except Exception as e:
-            QtWidgets.QMessageBox.warning(self, "SolidWorks Error", f"Error: {str(e)}")
-
+            from pyto.io.solidworks_interface import SolidWorksInterface
+        except ImportError as e:
+            QtWidgets.QMessageBox.warning(self, "SolidWorks", f"The SolidWorks link needs SolidWorks and pypiwin32 ({e}).")
+            return
+        file_path = file_dialog(self, "Save the SolidWorks part as STL", "STL Files (*.stl *.STL)", save=True)
+        if not file_path:
+            return
+        if SolidWorksInterface().saveSTL(file_path) is False or not os.path.exists(file_path):
+            QtWidgets.QMessageBox.warning(self, "SolidWorks", "SolidWorks could not save the open part as an STL. "
+                                                              "Is a part open in SolidWorks?")
+            return
+        if self.parent.load_stl(file_path, "STL loaded from SolidWorks"):
+            self.close()
 #---------------------------------------------------------------------------
 class MaterialWindow(QtWidgets.QDialog):
     """Dialog for selecting and editing material properties."""
@@ -1547,18 +1597,37 @@ class MaterialWindow(QtWidgets.QDialog):
         self.update_units()
 #---------------------------------------------------------------------------
 class ScientificDoubleSpinBox(QtWidgets.QDoubleSpinBox):
+    """A spin box that takes any number Python reads (1e3, 2.5e-4, 0.04, -250.75) and keeps it as typed.
+    QDoubleSpinBox rounds values to decimals() places and its validator refuses exponents, so both are replaced."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setDecimals(15)
+
+    def _number(self, text):
+        """text without the prefix and suffix."""
+        if self.prefix() and text.startswith(self.prefix()):
+            text = text[len(self.prefix()):]
+        if self.suffix() and text.endswith(self.suffix()):
+            text = text[:-len(self.suffix())]
+        return text.strip()
+
+    def validate(self, text, pos):
+        t = self._number(text)
+        try:                                         # out-of-range numbers are clamped by setValue
+            return (QValidator.Acceptable if math.isfinite(float(t)) else QValidator.Invalid), text, pos
+        except ValueError:                           # still typing: "", "-", "1e", "2.5e-"
+            ok = t == "" or all(c in "0123456789+-.eE" for c in t)
+            return (QValidator.Intermediate if ok else QValidator.Invalid), text, pos
+
     def valueFromText(self, text):
         try:
-            # Accept both normal and scientific notation
-            return float(text)
-        except Exception:
-            return super().valueFromText(text)
+            return float(self._number(text))
+        except ValueError:
+            return self.value()
+
     def textFromValue(self, value):
-        # Show in scientific notation for large/small values, else normal
-        if abs(value) >= 1e5 or (abs(value) < 1e-2 and value != 0):
-            return f"{value:.2e}"
-        else:
-            return f"{value:.2f}"
+        return f"{value:.10g}"
 #---------------------------------------------------------------------------
 def bc_extent(entry):
     """Where a boundary condition acts, for the Applied lists: '12 triangles', '3 nodes + 1 box(es)'."""
@@ -1606,7 +1675,6 @@ def fill_applied_list(applied, rows):
 class StructuralLoadsWindow(QtWidgets.QDialog):
     # Class-level configuration
     FORCE_RANGE = (-1e6, 1e6)
-    FORCE_DECIMALS = 1
     ARROW_THRESHOLD = 25
     MAX_MARKERS = 5
     ARROW_SCALE_FACTOR = 0.1
@@ -1692,6 +1760,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.create_buttons(layout)
         self.applied_list = add_applied_list(self, layout, self.delete_loads)
         self.refresh_applied_list()
+        self.update_units()
 
     def create_load_set_control(self, parent_layout):
         """Create load set spinbox control"""
@@ -1741,7 +1810,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
 
     def create_force_controls(self, parent_layout):
         """Create force component controls"""
-        self.force_group = QtWidgets.QGroupBox("Force Components")
+        self.force_group = QtWidgets.QGroupBox("Total force (shared by the selected nodes)")
         layout = QtWidgets.QVBoxLayout(self.force_group)
         
         # Create force spinboxes dynamically
@@ -1757,7 +1826,6 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         """Create a single force spinbox with scientific notation support"""
         spinbox = ScientificDoubleSpinBox()
         spinbox.setRange(*self.FORCE_RANGE)
-        spinbox.setDecimals(self.FORCE_DECIMALS)
         spinbox.setPrefix(prefix)
         return spinbox
 
@@ -3212,19 +3280,11 @@ class AnalysisWindow(QtWidgets.QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("Analysis")
-        self.setFixedSize(360, 560)
+        self.setMinimumWidth(360)
         self.parent = parent
         
         layout = QtWidgets.QVBoxLayout(self)
         layout.setSpacing(10)
-        
-        # Load Set
-        load_set_layout = QtWidgets.QHBoxLayout()
-        load_set_layout.addWidget(QtWidgets.QLabel("Load Set"))
-        self.load_set_spin = QtWidgets.QSpinBox()
-        self.load_set_spin.setMinimum(0)
-        load_set_layout.addWidget(self.load_set_spin)
-        layout.addLayout(load_set_layout)
         
         # Mesh Quality
         mesh_layout = QtWidgets.QHBoxLayout()
@@ -3249,6 +3309,10 @@ class AnalysisWindow(QtWidgets.QDialog):
         solver_layout.addWidget(QtWidgets.QLabel("Solver Type"))
         self.solver_combo = QtWidgets.QComboBox()
         self.solver_combo.addItems(["PARDISO", "DPCG", "DPCG_MF", "PCG", "PYAMG", "SPSOLVE"])
+        if linear_solvers.pypardiso is None:      # not installed (macOS): SciPy's direct solver gives the same results
+            self.solver_combo.model().item(0).setEnabled(False)
+            self.solver_combo.setItemData(0, "pypardiso is not installed", QtCore.Qt.ToolTipRole)
+            self.solver_combo.setCurrentText("SPSOLVE")
         solver_layout.addWidget(self.solver_combo)
         layout.addLayout(solver_layout)
         
@@ -3314,6 +3378,7 @@ class AnalysisWindow(QtWidgets.QDialog):
 
     def generate_mesh(self):
         """Generate mesh and visualize with element colors"""
+        busy()
         if not self.parent.stl_geom:
             QtWidgets.QMessageBox.warning(self, "No Geometry", "Please load geometry first.")
             return
@@ -3658,6 +3723,7 @@ class AnalysisWindow(QtWidgets.QDialog):
     def _run_guarded(self, analysis, **kwargs):
         """Run an analysis and show solver errors (e.g. supports that leave a rigid-body motion free, likely with
         a few point supports) in a message box instead of only in the terminal."""
+        busy()
         try:
             analysis(**kwargs)
         except Exception as e:
@@ -3860,6 +3926,7 @@ class AnalysisWindow(QtWidgets.QDialog):
 
     def run_thermal_analysis(self):
         """Run thermal analysis using existing mesh and thermal boundary conditions"""
+        busy()
         # Validate prerequisites
         if not self.parent.hex_mesh:
             QtWidgets.QMessageBox.warning(self, "No Mesh", "Please generate mesh first.")
@@ -4586,6 +4653,10 @@ class TopOptOptionsWindow(QtWidgets.QDialog):
         self.parent.notify_display_options_update()
         self.close()
 #----------------------------------------------------------------------------
+class _StopRequested(Exception):
+    """Raised by the run's iteration callback once Stop is pressed: the run ends after that iteration."""
+
+
 class _SignalLineStream:
     """File-like object that sends each complete printed line to emit (a Qt signal, so it is thread safe)."""
 
@@ -4619,6 +4690,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.parent = parent
         
         self.optimization_running = False
+        self._stop_requested = False
         self.optimization_thread = None
 
         self.optimization_progress.connect(self.parent.message_text.append, QtCore.Qt.QueuedConnection)
@@ -4662,13 +4734,22 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.validate_button.clicked.connect(self.validate_formulation)
         layout.addWidget(self.validate_button)
 
-        # Live objective / constraint plot (MMA reports every iteration)
+        # Live objective / constraint plot (MMA reports every iteration), in the Iterations tab above the optimizer's
+        # log (a run opens that tab)
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
         from matplotlib.figure import Figure
         self.history_figure = Figure(figsize=(4, 2.4), tight_layout=True)
         self.history_canvas = FigureCanvasQTAgg(self.history_figure)
-        self.history_canvas.setMinimumHeight(200)       # otherwise the layout squeezes it to a thin strip
-        layout.addWidget(self.history_canvas)
+        self.history_canvas.setMinimumHeight(150)       # otherwise the layout squeezes it to a thin strip
+        self.iterations_tab = QtWidgets.QSplitter(QtCore.Qt.Vertical)
+        tab = self.formulation.indexOf(self.formulation.log_view)
+        self.formulation.removeTab(tab)
+        self.iterations_tab.addWidget(self.history_canvas)
+        self.iterations_tab.addWidget(self.formulation.log_view)
+        self.formulation.log_view.show()                # a page taken out of a tab widget stays hidden
+        self.formulation.insertTab(tab, self.iterations_tab, "Iterations")
+        self.iterations_tab.setChildrenCollapsible(False)
+        self.iterations_tab.setSizes([220, 160])
 
         # Draw the design every iteration (off by default: redrawing costs time on large meshes). Read by the worker
         # thread through a plain bool, so it can be toggled during a run.
@@ -4684,21 +4765,18 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.field_buttons = add_topopt_field_buttons(self, layout)
         refresh_topopt_field_buttons(self.parent, self.field_buttons)
 
-        # Optimize button
+        # Optimize, Stop and Close in one row
+        buttons = QtWidgets.QHBoxLayout()
         self.optimize_button = QtWidgets.QPushButton("Optimize")
         self.optimize_button.clicked.connect(self.start_optimization)
-        layout.addWidget(self.optimize_button)
-        
-        # Stop button
-        self.stop_button = QtWidgets.QPushButton("STOP OPTIMIZATION!")
+        self.stop_button = QtWidgets.QPushButton("Stop")
         self.stop_button.clicked.connect(self.stop_optimization)
         self.stop_button.setEnabled(False)
-        layout.addWidget(self.stop_button)
-        
-        # Close button
         close_button = QtWidgets.QPushButton("Close")
         close_button.clicked.connect(self.close)
-        layout.addWidget(close_button)
+        for b in (self.optimize_button, self.stop_button, close_button):
+            buttons.addWidget(b)
+        layout.addLayout(buttons)
 
     # ------------------------------------------------------------------ problem context
     def problem_physics(self):
@@ -4760,6 +4838,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         return plan, fe_solver, physics, spec
 
     def validate_formulation(self):
+        busy()
         result = self._plan()
         if result is None:
             return
@@ -4790,6 +4869,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         QtWidgets.QMessageBox.information(self, "Formulation check", text)
 
     def check_gradient(self):
+        busy()
         result = self._plan()
         if result is None:
             return
@@ -4809,6 +4889,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         """Validate and compile the formulation, then run the chosen method in a worker thread."""
         if not self.check_prerequisites():
             return
+        busy()
         result = self._plan()
         if result is None:
             return
@@ -4822,9 +4903,9 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.history_figure.clear()
         self.history_canvas.draw_idle()
         self.formulation.log_view.clear()
-        self.formulation.setCurrentWidget(self.formulation.log_view)
+        self.formulation.setCurrentWidget(self.iterations_tab)
 
-        self.optimization_running = True
+        self.optimization_running, self._stop_requested = True, False
         self.optimize_button.setEnabled(False)
         self.stop_button.setEnabled(True)
         self.parent.message_text.append(
@@ -4873,8 +4954,12 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         success = False
         error_msg = ""
         u, history, n_feas = None, {"objective": [], "volfrac": []}, 0
+        reached = {}
 
         def iteration_callback(h):
+            reached["history"] = h
+            if self._stop_requested:                 # Stop was pressed: end here, keeping the design reached
+                raise _StopRequested
             self.history_update.emit({k: list(v) for k, v in h.items() if k != "change"})
             if self.show_each_iteration:
                 try:
@@ -4907,7 +4992,9 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             else:
                 error_msg = f"Method {method} not implemented"
                 success = False
-                
+
+        except _StopRequested:
+            history, error_msg, success = reached["history"], "stopped by the user", False
         except Exception as e:
             error_msg = f"Optimization failed with error: {str(e)}"
             success = False
@@ -5053,16 +5140,15 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             except Exception as e:
                 self.parent.message_text.append(f"Could not evaluate the final design: {e}")
 
-            stl_path = self.parent.stl_geom.file_path
-            vtu_path = os.path.splitext(stl_path)[0] + ".vtu"
+            vtu_path = result_file(self.parent, ".vtu")
             mesh = self.parent.hex_mesh
-            mesh.export_vtu_mesh(
-                elem_field=mesh.elemPseudoDensity,
-                mask_low_pseudodensity=False,
-                density_field='density',
-                file_name=vtu_path
-            )
-            self.parent.message_text.append(f"VTU exported: {vtu_path}")
+            try:                                         # e.g. a read-only folder: the run's results stay usable
+                os.makedirs(os.path.dirname(vtu_path), exist_ok=True)
+                mesh.export_vtu_mesh(elem_field=mesh.elemPseudoDensity, mask_low_pseudodensity=False,
+                                     density_field='density', file_name=vtu_path)
+                self.parent.message_text.append(f"VTU exported: {vtu_path}")
+            except Exception as e:
+                self.parent.message_text.append(f"Could not write {vtu_path} ({e}); STL recovery needs it.")
             refresh_topopt_field_buttons(self.parent, self.field_buttons)
             for win in self.parent.findChildren(AnalysisWindow):    # an Analysis window left open
                 win.refresh_result_buttons()
@@ -5233,13 +5319,12 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.parent.message_text.append("Optimized topology visualized")
     
     def stop_optimization(self):
-        """Stop the optimization process"""
+        """Ask the run to stop. It ends after the current iteration (iteration_callback), and
+        optimization_completed then shows the design reached and enables Optimize again."""
         if self.optimization_running:
-            self.optimization_running = False
-            self.parent.message_text.append("Structural topology optimization stopped by user")
-            
-            self.optimize_button.setEnabled(True)
+            self._stop_requested = True
             self.stop_button.setEnabled(False)
+            self.parent.message_text.append("Stopping the optimization after the current iteration...")
 
     def closeEvent(self, event):
         """Handle window close event"""
@@ -5299,6 +5384,11 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         self.apply_btn = QtWidgets.QPushButton("Apply Postprocess")
         self.apply_btn.clicked.connect(self.apply_recovery)
         layout.addWidget(self.apply_btn)
+        save_stl_btn = QtWidgets.QPushButton("Save STL as...")
+        save_stl_btn.setToolTip("Save the recovered part where you choose (it is also kept with the project's "
+                                "results once the project is saved).")
+        save_stl_btn.clicked.connect(self.save_stl_as)
+        layout.addWidget(save_stl_btn)
 
         # Tet mesh controls
         tet_layout = QtWidgets.QHBoxLayout()
@@ -5324,7 +5414,7 @@ class TopOptResultsWindow(QtWidgets.QDialog):
             return
 
         stl_path = self.parent.stl_geom.file_path
-        vtu_path = os.path.splitext(stl_path)[0] + ".vtu"
+        vtu_path = result_file(self.parent, ".vtu")
 
         try:
             # clean(): merge the STL's per-triangle duplicate vertices, so the Boolean operation sees one closed volume
@@ -5390,7 +5480,7 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         self.parent.message_text.append("Optimized STL visualized.")
 
         # Save STL
-        output_path = os.path.splitext(stl_path)[0] + "_optimized.stl"
+        output_path = result_file(self.parent, "_optimized.stl")
         try:
             optimized_topology_stl.save(output_path)
             self.parent.message_text.append(f"Optimized STL saved: {output_path}")
@@ -5403,11 +5493,24 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         self.apply_btn.setText("Apply Postprocess")
 
 
+    def save_stl_as(self):
+        """Copy the recovered part (Apply Postprocess) to a file the user chooses."""
+        source = result_file(self.parent, "_optimized.stl")
+        if not os.path.exists(source):
+            QtWidgets.QMessageBox.warning(self, "No Optimized STL", "Run 'Apply Postprocess' first.")
+            return
+        path = file_dialog(self, "Save the optimized STL", "STL Files (*.stl *.STL)", save=True,
+                           name=os.path.basename(source))
+        if path:
+            shutil.copyfile(source, path)
+            self.parent.message_text.append(f"Optimized STL saved: {path}")
+
     def generate_tetmesh(self):
+        busy()
         if not getattr(self.parent, "stl_geom", None):
             QtWidgets.QMessageBox.warning(self, "No Geometry", "Please load a geometry first.")
             return
-        stl_path = os.path.splitext(self.parent.stl_geom.file_path)[0] + "_optimized.stl"
+        stl_path = result_file(self.parent, "_optimized.stl")
         if not os.path.exists(stl_path):
             QtWidgets.QMessageBox.warning(
                 self, "No Optimized STL",
@@ -5457,7 +5560,7 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
     def __init__(self, parent):
         super().__init__(parent)
         self.setWindowTitle("Display Options")
-        self.setFixedSize(300, 680)
+        self.setMinimumWidth(300)
         self.parent = parent
 
         self.setup_ui()
@@ -5488,18 +5591,9 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
         display_layout.addWidget(self.display_combo)
         layout.addLayout(display_layout)
 
-        self.x_cutting_spin = self.create_cutting_control(layout, "XCuttingPercent", 0)
-        self.y_cutting_spin = self.create_cutting_control(layout, "YCuttingPercent", 0)
-        self.z_cutting_spin = self.create_cutting_control(layout, "ZCuttingPercent", 0)
-
-        eigen_layout = QtWidgets.QHBoxLayout()
-        eigen_layout.addWidget(QtWidgets.QLabel("EigenNumber"))
-        self.eigen_spin = QtWidgets.QSpinBox()
-        self.eigen_spin.setMinimum(1)
-        self.eigen_spin.setMaximum(10)
-        self.eigen_spin.setValue(1)
-        eigen_layout.addWidget(self.eigen_spin)
-        layout.addLayout(eigen_layout)
+        self.x_cutting_spin = self.create_cutting_control(layout, "Cut X (%)", 0)
+        self.y_cutting_spin = self.create_cutting_control(layout, "Cut Y (%)", 0)
+        self.z_cutting_spin = self.create_cutting_control(layout, "Cut Z (%)", 0)
 
         self.show_bounding_box_checkbox = QtWidgets.QCheckBox("Show bounding box")
         layout.addWidget(self.show_bounding_box_checkbox)
@@ -5866,10 +5960,7 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
             self.parent.plotter.render()
 
     def save_image(self):
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save Image", "",
-            "PNG Files (*.png);;JPEG Files (*.jpg);;All Files (*)", options=FILE_DIALOG_OPTIONS
-        )
+        filename = file_dialog(self, "Save Image", "PNG Files (*.png);;JPEG Files (*.jpg);;All Files (*)", save=True)
         if filename:
             self.parent.plotter.screenshot(filename)
             self.parent.message_text.append(f"Image saved: {os.path.basename(filename)}")
@@ -5978,8 +6069,7 @@ class ProjectsWindow(QtWidgets.QDialog):
         stl_basename = os.path.splitext(os.path.basename(self.parent.stl_geom.file_path))[0]
         default_filename = f"{stl_basename}.pyto"
         
-        filename, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save Project", default_filename, "PyTO Files (*.pyto)", options=FILE_DIALOG_OPTIONS)
+        filename = file_dialog(self, "Save Project", "PyTO Files (*.pyto)", save=True, name=default_filename)
         
         if not filename:
             return
@@ -6117,13 +6207,23 @@ class ProjectsWindow(QtWidgets.QDialog):
             with open(filename, 'w') as f:
                 json.dump(project_data, f, indent=2, default=str)
             self.parent.message_text.append(f"Project saved: {os.path.basename(filename)}")
+            had_results = getattr(self.parent, "project_path", None) or getattr(self.parent, "session_results", None)
+            before = [result_file(self.parent, s) for s in RESULT_SUFFIXES] if had_results else []
+            self.parent.project_path = filename             # results now go to results/ next to the project
+            for source, suffix in zip(before, RESULT_SUFFIXES):
+                target = result_file(self.parent, suffix)
+                if os.path.exists(source) and os.path.abspath(source) != os.path.abspath(target):
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    shutil.copyfile(source, target)
+                    self.parent.message_text.append(f"Result saved with the project: {target}")
+            self.parent.setWindowTitle(f"PyTO-AD \u2014 {os.path.basename(filename)}")
+            self.parent.unsaved = False
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Save Error", f"Error saving project: {str(e)}")
             self.parent.message_text.append(f"Save failed: {str(e)}")
 
     def load_project(self):
-        filename, _ = QtWidgets.QFileDialog.getOpenFileName(
-            self, "Load Project", "", "PyTO Files (*.pyto)", options=FILE_DIALOG_OPTIONS)
+        filename = file_dialog(self, "Load Project", "PyTO Files (*.pyto)")
         
         if not filename:
             return
@@ -6139,18 +6239,10 @@ class ProjectsWindow(QtWidgets.QDialog):
                                           + os.path.basename(filename))
             return
 
-        # Clear all existing data before loading project
-        self.parent.plotter.clear_actors()
-        self.parent.plotter.reset_camera()
-        self.parent.constrained_triangles.clear()
-        self.parent.constraint_actors.clear()
-        self.parent.constraint_data.clear()
-        self.parent.force_data.clear()
-        self.parent.force_actors.clear()
-        self.parent.material_data = None
-        self.parent.applied_material = None
-        self.parent.highlight_actor = None
-        self.parent.LivVar = self.parent.create_initial_state()
+        if self.parent.run_in_progress():
+            QtWidgets.QMessageBox.warning(self, "Optimization running", "Stop the optimization before loading a project.")
+            return
+        self.parent.clear_part()                 # start from a clean part (load_stl below clears again, harmlessly)
 
         # Restore settings
         if 'settings' in project_data:
@@ -6190,7 +6282,7 @@ class ProjectsWindow(QtWidgets.QDialog):
             if isinstance(child, AnalysisWindow) and child.isVisible():
                 child.elements_spin.setValue(mesh_elements)
                 solver_idx = child.solver_combo.findText(solver_type)
-                if solver_idx >= 0:
+                if solver_idx >= 0 and child.solver_combo.model().item(solver_idx).isEnabled():
                     child.solver_combo.setCurrentIndex(solver_idx)
         
         # Load geometry
@@ -6207,7 +6299,7 @@ class ProjectsWindow(QtWidgets.QDialog):
                 stl_path_full = os.path.join(os.getcwd(), stl_basename)
             # If still not found, warn
             if os.path.exists(stl_path_full):
-                self.load_geometry(stl_path_full)
+                self.parent.load_stl(stl_path_full, "Geometry loaded from project")
             else:
                 self.parent.message_text.append(f"Warning: STL file not found: {stl_path_full}")
         
@@ -6217,27 +6309,7 @@ class ProjectsWindow(QtWidgets.QDialog):
             self.parent.update_LivVar('material_defined', True)
             self.parent.set_sidebar_icon("Material", "check")
             self.parent.set_sidebar_icon("Structural Loads", "arrow")
-            # Update geometry info text with correct material after restoring material
-            if getattr(self.parent, "stl_geom", None):
-                area, volume, _, _ = self.parent.stl_geom.compute_mass_properties()
-                bounds = self.parent.stl_geom.get_bounding_box()
-                length_unit = self.parent.settings.get_length_unit_string()
-                material_name = self.parent.applied_material.get("name", "None")
-                info_lines = [
-                    f"Model: {os.path.basename(self.parent.stl_geom.file_path)}",
-                    f"Volume: {volume:.2e} {length_unit}³",
-                    f"Length: {bounds[1] - bounds[0]:.2e} {length_unit}" if bounds else "Length: N/A",
-                    f"Material: {material_name}"
-                ]
-                self.parent.plotter.remove_actor("geometry_info")
-                self.parent.plotter.add_text(
-                    "\n".join(info_lines),
-                    position="upper_left",
-                    font_size=12,
-                    color="black",
-                    name="geometry_info",
-                    font="arial"
-                )
+            self.parent.update_geometry_info_text()      # now with the material's name
         
         # Restore structural loads from structuralBC or legacy format
         if 'structuralBC' in project_data:
@@ -6273,46 +6345,10 @@ class ProjectsWindow(QtWidgets.QDialog):
                 "until you review and enable them.")
         
         self.parent.message_text.append(f"Project loaded: {os.path.basename(filename)}")
+        self.parent.setWindowTitle(f"PyTO-AD \u2014 {os.path.basename(filename)}")
+        self.parent.unsaved = False
+        self.parent.project_path = filename      # its runs' results go to results/ next to it (result_file)
         self.close()
-
-    def load_geometry(self, file_path):
-        """Load geometry using the same approach as GeometryWindow"""
-        self.parent.plotter.clear_actors()
-        self.parent.plotter.reset_camera()
-        stl_geom = STLGeom(file_path)
-        stl_geom.plotGeometry(show_edges=False, show_axes=True, show_bounding_box=False, plotter=self.parent.plotter,
-                               color=MATERIAL_COLOR)
-        
-        area, volume, _, _ = stl_geom.compute_mass_properties()
-        bounds = stl_geom.get_bounding_box()
-        length_unit = self.parent.settings.get_length_unit_string()
-
-        # Get material name or 'None'
-        material_name = "None"
-        if getattr(self.parent, "applied_material", None):
-            material_name = self.parent.applied_material.get("name", "None")
-
-        info_lines = [
-            f"Model: {os.path.basename(file_path)}",
-            f"Volume: {volume:.2e} {length_unit}³",
-            f"Length: {bounds[1] - bounds[0]:.2e} {length_unit}" if bounds else "Length: N/A",
-            f"Material: {material_name}"
-        ]
-
-        self.parent.plotter.remove_actor("geometry_info")
-        self.parent.plotter.add_text("\n".join(info_lines), position="upper_left", font_size=12, 
-                                   color="black", name="geometry_info", font="arial")
-
-        self.parent.stl_geom = stl_geom
-        self.parent.plotter.disable_picking()
-        self.parent.plotter.enable_point_picking(callback=self.parent.on_left_button_press, use_picker=True, 
-                                                picker='cell', show_message=False, left_clicking=True, show_point=False)
-        self.parent.plotter.iren.add_observer("RightButtonPressEvent", self.parent.on_right_button_press)
-        
-        self.parent.update_LivVar('geometry_loaded', True)
-        self.parent.set_sidebar_icon("Geometry", "check")
-        self.parent.set_sidebar_icon("Material", "arrow")
-        self.parent.message_text.append(f"Geometry loaded from project: {os.path.basename(file_path)}")
 
     def restore_structural_loads(self, structuralBC=None):
         """Restore structural loads and visualizations"""
@@ -6531,10 +6567,34 @@ class ProjectsWindow(QtWidgets.QDialog):
                 continue
         return triangle_data
 #----------------------------------------------------------------------------
+def pyto_version():
+    """The installed PyTO-AD version (pyproject.toml), or "(not installed)" when run from src/ without pip."""
+    import importlib.metadata
+    try:
+        return importlib.metadata.version("pyto-ad")
+    except importlib.metadata.PackageNotFoundError:
+        return "(not installed)"
+
+
+def show_error(kind, error, tb):
+    """sys.excepthook of the GUI: an error that escapes a button's handler would otherwise close the app (PyQt5
+    5.5 and later). It is printed in full and shown in a message box; Ctrl+C still quits."""
+    import traceback
+    details = "".join(traceback.format_exception(kind, error, tb))
+    sys.stderr.write(details)
+    if issubclass(kind, KeyboardInterrupt):
+        QtWidgets.QApplication.quit()
+        return
+    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Critical, "PyTO-AD error", f"{kind.__name__}: {error}")
+    box.setDetailedText(details)
+    box.exec_()
+
+
 def main():
     """Start the PyTO GUI (used by `python -m pyto.gui.PyTOGUI` and by run_gui.py in the repository root)."""
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))   # title bar, taskbar, Dock
+    sys.excepthook = show_error
     if sys.platform == "win32":     # its own taskbar button, with that icon, instead of python.exe's
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PyTO-AD")

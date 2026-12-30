@@ -2,7 +2,8 @@
 
 Drives the real GUI (MainWindow and its windows, on the X display, so the 3D views render) through the same calls
 the buttons make:
-  load the STL (a copy, so the GUI's .vtu and _optimized.stl land in the session folder, not in Models/)
+  load the STL (a copy in the session folder; the GUI keeps the .vtu and _optimized.stl in a temporary folder until
+  the project is saved, then in results/ next to the project, and the script moves them to the session folder)
   -> Material window: Steel -> supports (two left hole surfaces, Fixed XYZ) and load (right hole surface, 10 kN in -y)
   -> TopOpt Options: Z symmetry, keep fixed faces -> mesh, 67 000 elements requested (about 63k elements, as Fig. 1)
   -> TopOpt Execute: Compliance(), VolumeFraction() <= 0.25, MMA with AD -> gradient check -> optimize (topology
@@ -19,7 +20,7 @@ Run (opens the GUI on the screen for a few minutes):
     QT_SCALE_FACTOR=2 python docs/paper/fig_gen/gui_session_threehole.py [--setup-only | --keep-recovered]
 --keep-recovered re-records the GUI captures only (e.g. after a GUI change): the session's recovered STL, project,
 density and logs are kept (the CNN smoothing is random, so a new recovery would change the verified part), the .vtu
-the GUI re-exports is restored, and the logs go to session_rerecord_log.txt / session_rerecord.json.
+the GUI re-exports (to its temporary folder) is dropped, and the logs go to session_rerecord_log.txt / session_rerecord.json.
 """
 import json
 import os
@@ -139,12 +140,11 @@ def main():
     stl = os.path.join(OUT, os.path.basename(STL_SRC))
     shutil.copy(STL_SRC, stl)
     keep = "--keep-recovered" in sys.argv
-    vtu = os.path.join(OUT, "ThreeHoleBracketThick.vtu")
-    if keep:
-        shutil.copy(vtu, vtu + ".keep")
-    for f in ("ThreeHoleBracketThick.vtu", "ThreeHoleBracketThick_optimized.stl"):
-        if "--setup-only" not in sys.argv and not keep and os.path.exists(os.path.join(OUT, f)):
-            os.remove(os.path.join(OUT, f))
+    shutil.rmtree(os.path.join(OUT, "results"), ignore_errors=True)   # the GUI's, once the project is saved
+    for suffix in G.RESULT_SUFFIXES:
+        f = os.path.join(OUT, "ThreeHoleBracketThick" + suffix)
+        if "--setup-only" not in sys.argv and not keep and os.path.exists(f):
+            os.remove(f)
     record = {"captures": {}}
 
     win = G.MainWindow()
@@ -154,7 +154,7 @@ def main():
     pump(1.5)
 
     projects = G.ProjectsWindow(win)
-    projects.load_geometry(stl)                                   # Geometry
+    win.load_stl(stl)                                             # Geometry
     mat = G.MaterialWindow(win)                                   # Material: Steel
     mat.material_combo.setCurrentText("Steel")
     mat.apply_material()
@@ -228,7 +228,7 @@ def main():
                   volume_fraction=float(res["volume_fraction"]),
                   objective_history=[float(np.ravel(v)[0]) for v in res["history"]["objective"]])
     if keep:
-        shutil.move(vtu + ".keep", vtu)
+        win.unsaved = False                                      # no project saved here: quit without the question
         with open(os.path.join(OUT, "session_rerecord_log.txt"), "w") as f:
             f.write("=== GUI messages ===\n" + win.message_text.toPlainText() + "\n\n=== Iterations log ===\n"
                     + tw.formulation.log_view.toPlainText() + "\n")
@@ -248,6 +248,10 @@ def main():
     post = G.TopOptResultsWindow(win)                            # TopOpt Postprocess: STL recovery
     post.apply_recovery()
     pump(1.0)
+    for suffix in G.RESULT_SUFFIXES:                             # from results/ into the session folder, as before
+        f = G.result_file(win, suffix)
+        shutil.move(f, os.path.join(OUT, os.path.basename(f)))
+    os.rmdir(os.path.join(OUT, "results"))
     set_view(win.plotter)
     grab_main(win, tw, "10_recovered_stl")
 

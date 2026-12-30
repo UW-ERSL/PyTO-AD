@@ -40,7 +40,7 @@ part.save("design.stl")
   - an input STL that is not a closed volume (e.g. non-watertight, or bodies touching along edges) raises `ValueError` ("Not all meshes are volumes!"); repair the STL, or export the voxels instead;
   - an empty result (the voids cover the whole domain) raises `RecoveryError`.
 - Check the part against the design: `recovered_volume_check(part, voxel_volume)` returns `(ok, ratio)`, the part's volume over the voxel design's (elements with density at least 0.5), with `ok` false outside 1 ± 0.3.
-- In the GUI: **TopOpt Postprocess → Apply Postprocess** does this and writes `<name>_optimized.stl` next to your STL. A failed recovery shows a warning and saves nothing; a volume ratio outside 1 ± 0.3 shows a warning and logs the ratio. Choose the smoother there (**Smoothing**: CNN or Gaussian filter, with its width).
+- In the GUI: **TopOpt Postprocess → Apply Postprocess** does this and keeps `<name>_optimized.stl` with the project's results (`results/` next to the saved project; before the first save, a temporary folder). **Save STL as…** saves a copy where you choose. A failed recovery shows a warning and saves nothing; a volume ratio outside 1 ± 0.3 shows a warning and logs the ratio. Choose the smoother there (**Smoothing**: CNN or Gaussian filter, with its width).
 
 ## Tetrahedral mesh
 For re-analysis in another FE program, or to check the smooth part:

@@ -16,11 +16,12 @@ Two exceptions:
 - **Bounds in TopOpt Execute** (constraints, formulas) are **always SI**, whatever the unit system; the window says so.
 
 ## Geometry
-**Load STL Geometry** opens an STL file and shows it. Examples are in `Models/`, one folder per part.
+**Load STL Geometry** opens an STL file and shows it. Examples are in `Models/`, one folder per part. The file dialogs start in the folder you used last.
 - **Binary and ASCII** STL both work.
 - **Multi-body STLs** (several closed shells) are meshed as one design domain with a component id per body.
 - The STL should be **watertight** (closed, no holes). Open or self-intersecting surfaces give missing elements when meshing, and the message area says so. Repair the STL in your CAD tool or a mesh tool.
-- **Update Geometry** reloads the file after you've changed it. **Get STL from SolidWorks** (Windows, with SolidWorks and `pypiwin32`) exports the active part directly.
+- **A new STL starts a new part:** the loads, material, mesh and results of the previous part are cleared. A file that can't be read as an STL is refused, and the current part stays.
+- **Get STL from SolidWorks** (shown on Windows; needs SolidWorks and `pypiwin32`) saves the active part as an STL where you choose and loads it.
 
 The mesh isn't made here; it is generated in **Analysis → Generate Mesh**, at a size you choose ([Analysis](analysis.md)).
 

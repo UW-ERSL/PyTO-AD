@@ -36,7 +36,7 @@ def window_parent():
     return app, parent
 
 
-def _run(app, parent, spec, structural=True, thermal=None):
+def _run(app, parent, spec, structural=True, thermal=None, setup=None):
     import pyto.gui.PyTOGUI as G
     from pyto.gui.optimization_setup import display_objective, prepare_run
     x0, x1 = parent.faces
@@ -54,6 +54,8 @@ def _run(app, parent, spec, structural=True, thermal=None):
     plan = prepare_run(w.formulation.get_spec(), physics, selections)
     assert not plan.errors, plan.issues
     w.spec, w.physics = w.formulation.get_spec(), physics
+    if setup:
+        setup(w)
     with contextlib.redirect_stdout(io.StringIO()):
         w.run_optimization(plan, fe, w.spec)
     app.processEvents()                                   # deliver the queued live-plot updates
@@ -73,6 +75,20 @@ def test_structural_user_objective_through_the_window(window_parent):
     assert done["ok"] and J[-1] > J[0]                    # maximized (negative) deflection increased
     # one live point per iteration; the final-design point is added by optimization_completed (disconnected here)
     assert len(w.history_figure.axes[0].lines[0].get_xdata()) == len(J) - 1
+
+
+def test_stop_ends_the_run_and_keeps_the_design_reached(window_parent):
+    """Stop (pressed here after the first iteration) ends the run at the next iteration with the history so far."""
+    from pyto.topopt.spec import ConstraintSpec, MethodSpec, ObjectiveSpec, OptimizationSpec
+    app, parent = window_parent
+    spec = OptimizationSpec(objective=ObjectiveSpec("Compliance()", "minimize"),
+                            constraints=[ConstraintSpec("VolumeFraction()", "<=", 0.5)], method=MethodSpec("MMA", 10))
+    def press_stop_after_first_iteration(w):
+        w.optimization_running = True
+        w.history_update.connect(lambda h: w.stop_optimization())
+    w, *_, done, J = _run(app, parent, spec, setup=press_stop_after_first_iteration)
+    assert not done["ok"] and done["msg"] == "stopped by the user"
+    assert 1 <= len(J) <= 2                               # stopped long before the 10 iterations
 
 
 def test_thermal_problem_through_the_window(window_parent):
@@ -131,10 +147,11 @@ def test_optimized_design_buttons_after_completion(window_parent, tmp_path):
     parent.plotter = ViewStub(off_screen=True)
     parent.update_LivVar = lambda *a, **k: None
     parent.set_sidebar_icon = lambda *a, **k: None
-    stl = tmp_path / "Cantilever.STL"                   # completion exports a .vtu next to the STL
+    stl = tmp_path / "Cantilever.STL"
     shutil.copy(parent.stl_geom.file_path, stl)
     real_path = parent.stl_geom.file_path
     parent.stl_geom.file_path = str(stl)
+    parent.project_path = str(tmp_path / "Bracket.pyto")    # a saved project: results go to results/ next to it
     try:
         for spec, structural, thermal, expected in [
             (OptimizationSpec(method=MethodSpec("MMA", 3)), True, None,           # stops at the iteration limit
@@ -147,6 +164,7 @@ def test_optimized_design_buttons_after_completion(window_parent, tmp_path):
             parent.topopt_results = None
             w, fe, physics, sel, done, J = _run(app, parent, spec, structural=structural, thermal=thermal)
             w.optimization_completed(done["ok"], done["msg"], done["h"], None, fe)   # the real handler
+            assert (tmp_path / "results" / "Bracket.vtu").exists()
             assert parent.topopt_results["fe_solver"] is fe and parent.topopt_results["physics"] == physics
             assert G.topopt_fields_available(parent.topopt_results) == expected
             assert {f: b.isEnabled() for f, b in w.field_buttons.items()} == {f: f in expected for f in G.TOPOPT_FIELDS}
@@ -161,7 +179,29 @@ def test_optimized_design_buttons_after_completion(window_parent, tmp_path):
             assert {f: b.isEnabled() for f, b in analysis.field_buttons.items()} == \
                 {f: f in expected for f in G.RESULT_FIELDS}         # no Density button there
             assert not hasattr(G.TopOptResultsWindow(parent), "field_buttons")   # Postprocess: STL recovery only
+        post = G.TopOptResultsWindow(parent)                # STL recovery reads results/ and writes there
+        post.smoothing_combo.setCurrentIndex(post.smoothing_combo.findData("gaussian"))
+        warnings = []
+        real_warning = G.QtWidgets.QMessageBox.warning
+        G.QtWidgets.QMessageBox.warning = lambda *a, **k: warnings.append(a[1:])
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                post.apply_recovery()
+        finally:
+            G.QtWidgets.QMessageBox.warning = real_warning
+        assert (tmp_path / "results" / "Bracket_optimized.stl").exists(), warnings
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["Cantilever.STL", "results"]   # nothing else written
+        copy = tmp_path / "chosen" / "part.stl"                 # Save STL as...
+        copy.parent.mkdir()
+        real_dialog = G.QtWidgets.QFileDialog.getSaveFileName
+        G.QtWidgets.QFileDialog.getSaveFileName = lambda *a, **k: (str(copy), "")
+        try:
+            post.save_stl_as()
+        finally:
+            G.QtWidgets.QFileDialog.getSaveFileName = real_dialog
+        assert copy.read_bytes() == (tmp_path / "results" / "Bracket_optimized.stl").read_bytes()
     finally:
+        parent.project_path = None
         parent.stl_geom.file_path = real_path
         parent.plotter.close()
 

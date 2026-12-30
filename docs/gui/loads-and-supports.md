@@ -25,7 +25,7 @@ Faces and nodes are turned into mesh nodes when the problem is built: at analysi
 
 | Load Type | Input | Effect |
 |---|---|---|
-| **Force** | **Force Components** X, Y, Z (in the display unit, e.g. N) | the **total** force, shared equally by the selected nodes |
+| **Force** | **Total force (shared by the selected nodes)**: X, Y, Z in the display unit, e.g. N. Type any number, such as `1e3`, `2.5e-4` or `-250.75` | the **total** force, shared equally by the selected nodes |
 | **Torque** | **Magnitude** | a torque about the axis of the selected face (planar or cylindrical); needs Facet or Triangle mode |
 | **Fixed XYZ** | – | fixes all three displacements |
 | **Fixed X**, **Fixed Y**, **Fixed Z** | – | fixes one displacement component (rollers, symmetry planes) |

@@ -18,7 +18,7 @@ This page covers the **Analysis** window: meshing, solver choice, the three anal
 
 | Option | Notes |
 |---|---|
-| **PARDISO** | default and fastest; not on macOS |
+| **PARDISO** | default and fastest; not on macOS. Greyed out (with SPSOLVE chosen) when `pypardiso` isn't installed |
 | **SPSOLVE** | works everywhere; use on macOS |
 | **DPCG**, **PCG** | iterative solvers for large models, in analysis and optimization (both gradient methods) |
 | **PYAMG** | analysis only; during optimization PyTO falls back to SPSOLVE (with a warning) |

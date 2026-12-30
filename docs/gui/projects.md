@@ -24,7 +24,7 @@ A `.pyto` file is JSON:
 | `optimization` | the formulation from TopOpt Execute, as an `OptimizationSpec` (objective, constraints, method, gradient, filter, Heaviside) |
 | `analysis_settings` | element count and solver |
 
-The mesh and results are **not** stored. After loading, click **Generate Mesh**, then analyse or optimize again. The optimized design is written separately, as a VTU (and an STL after post-processing) next to the STL.
+The mesh and results are **not** stored. After loading, click **Generate Mesh**, then analyse or optimize again. The optimized design is kept separately, as a VTU (and an STL after post-processing) in the `results/` folder next to the project. Results from before the first save are kept in a temporary folder and copied there when you save; unsaved results are deleted when the GUI closes (it asks first).
 
 **Older projects** (before the TopOpt Execute tabs) load fine. Their performance limits become constraint rows, switched off, so you can review them before use.
 

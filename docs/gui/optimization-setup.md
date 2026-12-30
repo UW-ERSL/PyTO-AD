@@ -2,7 +2,7 @@
 
 This page explains the **TopOpt Execute** window: the objective, the constraints, the method and gradient, checking the formulation, and running and watching the optimization. It is for GUI users.
 
-The window's upper part has four tabs, **Objective**, **Constraints**, **Method** and **Iterations**. Below them are **Validate formulation**, the live plot, **Show topology every iteration**, **Optimize** and **STOP OPTIMIZATION!**.
+The window's upper part has four tabs, **Objective**, **Constraints**, **Method** and **Iterations**. Below them are **Validate formulation**, **Show topology every iteration**, the buttons for the optimized design's fields, and **Optimize**, **Stop** and **Close**.
 
 ## Objective tab
 | Control | Meaning |
@@ -54,18 +54,18 @@ It checks everything without optimizing:
 It then runs **one FE solve** at a uniform design and shows the objective and each constraint's value. Use those values to choose sensible bounds and scale factors.
 
 ## Optimize
-**Optimize** validates again, builds the problem from your current loads, and starts the run in the background.
-- **Live plot:** objective and constraints (in their normalized form, ≤ 0 = satisfied) after every iteration.
-- **Iterations tab:** each iteration's numbers, with each constraint as you wrote it and `ok` or `violated`:
+**Optimize** validates again, builds the problem from your current loads, starts the run in the background, and opens the **Iterations** tab:
+- **Live plot** (top): objective and constraints (in their normalized form, ≤ 0 = satisfied) after every iteration.
+- **Log** (below the plot; drag the bar between them to resize): each iteration's numbers, with each constraint as you wrote it and `ok` or `violated`:
   ```
   Iteration: 12
   Min. Objective (Compliance()): 20.4
   Constraint 1 (VolumeFraction()): 0.3 <= 0.3  ok
   ```
 - **Show topology every iteration:** redraws the design in the 3D view each iteration (off by default: slower on big meshes). It can be toggled during the run.
-- **STOP OPTIMIZATION!** ends the run early.
+- **Stop** ends the run after the current iteration. The design reached so far is kept and shown, as for a run that doesn't meet its constraints.
 
-At the end, the message area gives the final objective, the volume fraction, and a summary of the solid part (maximum displacement, stress against yield, temperature). The design is exported as a VTU next to your STL. Then:
+At the end, the message area gives the final objective, the volume fraction, and a summary of the solid part (maximum displacement, stress against yield, temperature). The design is saved as a VTU with the project's results: in the `results/` folder next to the project (`<project>.vtu`) once you have saved or loaded a project, and until then in a temporary folder that is deleted when the GUI closes. Saving the project copies it there, so nothing is written to a folder you didn't choose. The next run replaces it. Then:
 - look at deformation and stress in **Analysis → Show results → Optimized design** ([Analysis](analysis.md));
 - make a smooth STL in **TopOpt Postprocess** ([Export](../postprocessing/export.md)).
 
