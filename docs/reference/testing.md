@@ -7,7 +7,7 @@ This page explains how to run PyTO's test suite and what each test file covers. 
 pip install -r requirements-dev.txt
 PYTHONPATH=src MPLBACKEND=Agg PYVISTA_OFF_SCREEN=true QT_QPA_PLATFORM=offscreen pytest tests -q
 ```
-- **Time:** about a minute. `pytest tests --collect-only -q` lists the tests.
+- **Time:** about 4 minutes on a desktop CPU (3.5 minutes in a fresh install with CPU-only PyTorch, where the 2 GPU tests skip). `pytest tests --collect-only -q` lists the tests.
 - **Environment variables:** they keep plots and Qt windows off screen.
 - **A subset:** `pytest tests/test_responses.py -q`, or `-k name` for single tests.
 - **Documentation examples:** `tests/test_docs_examples.py` runs every script in `docs/examples/`, so the docs stay correct.

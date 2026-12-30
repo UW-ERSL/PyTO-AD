@@ -794,7 +794,7 @@ def main(argv=None):
         p.join(10)
         if gpu_reason:
             print(f"DPCG_GPU skipped, the GPU is not usable from CuPy: {gpu_reason}\n"
-                  "  (fix for cupy-cuda11x: conda install -n PyToLib -c conda-forge cudatoolkit=11.8)", flush=True)
+                  "  (fix for cupy-cuda11x: conda install -n pyto-ad -c conda-forge cudatoolkit=11.8)", flush=True)
 
     stopped = {}
     for r in rows:

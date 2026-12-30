@@ -4,7 +4,7 @@
     python run_gui.py --check    only report which Python/environment would be used, then exit
 
 Any Python can start it: if the one running this file lacks the GUI's modules (PyQt5, pyvista, torch, ...), the
-script restarts itself in the conda environment PyToLib through `conda run`, which activates that environment
+script restarts itself in the conda environment pyto-ad through `conda run`, which activates that environment
 properly. Set PYTO_CONDA_ENV to use another environment name. It adds src/ to the import path itself, so
 PYTHONPATH is not needed. For scripted runs and benchmarks, use main.ipynb instead.
 """
@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 
-ENV_NAME = os.environ.get("PYTO_CONDA_ENV", "PyToLib")
+ENV_NAME = os.environ.get("PYTO_CONDA_ENV", "pyto-ad")
 REQUIRED = ("PyQt5", "pyvistaqt", "pyvista", "vtk", "torch", "scipy", "numpy", "matplotlib")
 HERE = os.path.dirname(os.path.abspath(__file__))
 

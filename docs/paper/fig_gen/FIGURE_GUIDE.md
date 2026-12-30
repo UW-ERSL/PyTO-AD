@@ -54,7 +54,7 @@ Rows are keyed by the LaTeX `\label`, in the order of the paper.
 
 ## Regenerating
 
-From the repository root, with the PyToLib environment:
+From the repository root, with the pyto-ad environment:
 
 ```bash
 export PYTHONPATH=src MPLBACKEND=Agg PYVISTA_OFF_SCREEN=true

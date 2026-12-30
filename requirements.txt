@@ -1,8 +1,8 @@
 # PyTO-AD runtime requirements.
-# Tested with Python 3.10 in the conda environment "PyToLib" (the name run_gui.py looks for); needs Python >= 3.10.
+# Tested with Python 3.10 in the conda environment "pyto-ad" (the name run_gui.py looks for); needs Python >= 3.10.
 # Setup (see Readme.md):
-#   conda create -n PyToLib python=3.10
-#   conda activate PyToLib
+#   conda create -n pyto-ad python=3.10
+#   conda activate pyto-ad
 #   pip install -r requirements.txt
 
 numpy

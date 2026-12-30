@@ -5,7 +5,7 @@ This page sets up PyTO-AD and checks that it works. There are two ways to instal
 | | A. Clone the repository | B. Install with pip from GitHub |
 |---|---|---|
 | Use it for | everything: the GUI, your own scripts, the tutorial problems, the examples, the tests and the paper's studies | your own STL parts, from Python or the GUI |
-| GUI | `python run_gui.py` (finds the `PyToLib` environment itself) | `pyto-gui` |
+| GUI | `python run_gui.py` (finds the `pyto-ad` environment itself) | `pyto-gui` |
 | Tutorial problems, `docs/examples`, tests | yes | no: they read STL files from `Models/` in the repository |
 | Update | `git pull` | `pip install --force-reinstall ...` ([Updating](#updating)) |
 
@@ -17,7 +17,7 @@ Both need the same [requirements](#requirements). If unsure, use A.
   platform, and a base environment that is not writeable makes pip install for the user only, with its commands
   outside `PATH`.
 - **conda** (Anaconda, Miniconda or Miniforge). The GUI launcher `run_gui.py` looks for a conda environment named
-  **`PyToLib`** (set `PYTO_CONDA_ENV` to use another name).
+  **`pyto-ad`** (set `PYTO_CONDA_ENV` to use another name).
 - **Operating system:** tested on Linux (Ubuntu, x86-64, Python 3.10.19); all results in the paper were produced
   there, and the test suite runs there. On Windows (Intel CPU) the GUI and `main.ipynb` have been run; Windows is
   not part of the release tests.
@@ -37,8 +37,8 @@ Both need the same [requirements](#requirements). If unsure, use A.
    ```
 2. Create and activate the environment:
    ```bash
-   conda create -n PyToLib python=3.10
-   conda activate PyToLib
+   conda create -n pyto-ad python=3.10
+   conda activate pyto-ad
    ```
 3. Optional but recommended: install the **CPU build of PyTorch** first. It is much smaller than the default GPU
    build, and PyTO-AD doesn't need a GPU.
@@ -48,7 +48,7 @@ Both need the same [requirements](#requirements). If unsure, use A.
 4. Install the dependencies:
    ```bash
    pip install -r requirements.txt          # requirements-dev.txt adds pytest, for the test suite
-   pip install -e .                         # optional: `import pyto` from anywhere, and the pyto-gui command
+   pip install -e .                         # optional: `import pyto` from anywhere, the pyto-gui and pyto-mcp commands
    ```
 5. Check the installation:
    ```bash
@@ -61,7 +61,7 @@ Both need the same [requirements](#requirements). If unsure, use A.
    ```bash
    python run_gui.py
    ```
-   Any Python can run it: if the current one lacks the GUI's modules, it restarts itself in the `PyToLib`
+   Any Python can run it: if the current one lacks the GUI's modules, it restarts itself in the `pyto-ad`
    environment. It adds `src/` to the import path, so no `PYTHONPATH` is needed. See
    [Quick start: GUI](quickstart-gui.md).
 
@@ -92,7 +92,7 @@ What you get and what you don't:
 | Voxel meshing of your STL, FE solvers, MMA | Tutorial and benchmark problems (`getStructuralTOProblem`, ...) |
 | AD gradients, expressions, `OptimizationSpec`, `check_gradient` | `docs/examples` quick-start scripts |
 | Analytical gradients, STL recovery, VTU export | The benchmark sweep and the paper's studies and figures |
-| The GUI (`pyto-gui`) | The test suite |
+| The GUI (`pyto-gui`); projects from scripts and AI agents (`python -m pyto.agent`, `pyto-mcp`; see `AGENTS.md`) | The test suite |
 
 The right-hand column reads its STL files from `Models/` in the repository, which the package does not include.
 
@@ -111,8 +111,8 @@ What works, in this order:
    and `bash Miniforge3-MacOSX-arm64.sh`; then reopen the terminal.
 2. **Create the environment and install PyTO-AD:**
    ```bash
-   conda create -n pytoad python=3.10 -y
-   conda activate pytoad
+   conda create -n pyto-ad python=3.10 -y
+   conda activate pyto-ad
    pip install "pyto-ad @ git+https://github.com/UW-ERSL/PyTO-AD.git"
    ```
 3. **Take SciPy and PyTorch from conda-forge**, replacing pip's builds:
@@ -124,7 +124,7 @@ What works, in this order:
    pip's SciPy for Python 3.10 does not load on recent macOS, and pip's PyTorch carries its own OpenMP runtime, which
    clashes with the one conda-forge's packages use. With both from conda-forge there is one OpenMP runtime.
 4. **For `main.ipynb`:** install a Jupyter kernel in the same environment (`conda install -c conda-forge ipykernel`)
-   and pick the `pytoad` environment as the notebook's kernel. The notebook uses SciPy's solver on macOS by itself.
+   and pick the `pyto-ad` environment as the notebook's kernel. The notebook uses SciPy's solver on macOS by itself.
 
 Errors seen on the way, and their causes:
 
@@ -149,7 +149,7 @@ With `pip install -e .` the package follows the folder, so nothing else is neede
 `pip install --upgrade` can skip it; `--force-reinstall` makes pip fetch the new code, and `--no-deps` keeps it
 from downloading PyTorch and the other dependencies again:
 ```bash
-conda activate PyToLib                     # the environment you installed into
+conda activate pyto-ad                     # the environment you installed into
 pip install --force-reinstall --no-deps "pyto-ad @ git+https://github.com/UW-ERSL/PyTO-AD.git"
 ```
 Add `@<branch or tag>` after the URL if you installed one (step B2). If the update also needs newer dependencies,

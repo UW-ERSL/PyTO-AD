@@ -1,4 +1,4 @@
-# Exact versions of the environment PyTO was tested in (Linux x86-64, Python 3.10.19, conda env PyToLib),
+# Exact versions of the environment PyTO was tested in (Linux x86-64, Python 3.10.19, conda environment),
 # generated from that environment on 2026-10-22. requirements.txt lists the same packages without pins.
 # torch is the CPU build (install it from https://download.pytorch.org/whl/cpu to get the same build).
 numpy==2.2.6

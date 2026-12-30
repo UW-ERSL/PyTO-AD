@@ -5,7 +5,7 @@ This page lists common problems and error messages, with their cause and fix. Se
 ## Installation and start-up
 | Symptom / message | Cause | Fix |
 |---|---|---|
-| `The GUI needs ..., which this Python (...) does not have, and the conda environment 'PyToLib' was not found` | `run_gui.py` couldn't find the environment | create it ([Installation](../getting-started/installation.md)), or set `PYTO_CONDA_ENV=<your env>` |
+| `The GUI needs ..., which this Python (...) does not have, and the conda environment 'pyto-ad' was not found` | `run_gui.py` couldn't find the environment | create it ([Installation](../getting-started/installation.md)), or set `PYTO_CONDA_ENV=<your env>` |
 | `ModuleNotFoundError: No module named 'pyto'` in your script | `src/` isn't on the import path | `export PYTHONPATH=/path/to/PyTO/src`, or `sys.path.insert(0, ".../src")` |
 | no windows appear, or plots are empty | headless variables are set (`PYVISTA_OFF_SCREEN`, `MPLBACKEND=Agg`) | unset them for interactive use; `run_gui.py` clears them itself |
 | `pypardiso` fails to install (macOS) | not available on macOS | skip it; a PARDISO request is then solved by `Solvers.SPSOLVE` (warning below) |

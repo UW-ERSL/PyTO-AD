@@ -3,7 +3,7 @@
 This page explains `main.ipynb`, the notebook that runs any benchmark problem with MMA (automatic differentiation or analytical sensitivities) and shows everything about the run. It is for users who want to explore the built-in problems, or check a result, without writing code.
 
 ## Open it
-1. Open `main.ipynb` in VS Code or Jupyter, with the **PyToLib** kernel.
+1. Open `main.ipynb` in VS Code or Jupyter, with the **pyto-ad** kernel.
 2. Run it from the repository root; the first cell adds `src/` to the import path.
 
 ## The first cell: choose problem and method

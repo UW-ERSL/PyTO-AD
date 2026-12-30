@@ -9,7 +9,7 @@ From the repository folder:
 ```bash
 python run_gui.py
 ```
-If the Python you use lacks PyTO's packages, the launcher restarts itself in the `PyToLib` conda environment. See [Installation](installation.md).
+If the Python you use lacks PyTO's packages, the launcher restarts itself in the `pyto-ad` conda environment. See [Installation](installation.md).
 
 The window has a **sidebar** of steps on the left and a **3D view** on the right. Work down the sidebar from top to bottom. A step's icon turns into a check mark when it's done, and steps that need earlier ones stay disabled until then.
 

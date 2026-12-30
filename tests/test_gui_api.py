@@ -96,7 +96,7 @@ def test_gui_body_force_reaches_the_solver_input():
 
 def test_run_gui_launcher_check():
     """run_gui.py --check: with the GUI's modules it runs directly; from a Python without them (system python) it
-    restarts itself in the PyToLib conda environment."""
+    restarts itself in the pyto-ad conda environment (or $PYTO_CONDA_ENV)."""
     import shutil
     import subprocess
     import sys
@@ -112,4 +112,5 @@ def test_run_gui_launcher_check():
         pytest.skip("needs a Python without the GUI modules and conda")
     r = subprocess.run([bare, os.path.join(root, "run_gui.py"), "--check"], capture_output=True, text=True,
                        timeout=180, env=env)
-    assert r.returncode == 0 and "OK:" in r.stdout and "(environment PyToLib)" in r.stdout, r.stdout + r.stderr
+    name = os.environ.get("PYTO_CONDA_ENV", "pyto-ad")
+    assert r.returncode == 0 and "OK:" in r.stdout and f"(environment {name})" in r.stdout, r.stdout + r.stderr

@@ -48,17 +48,17 @@ paper's studies ([details](docs/getting-started/installation.md#a-clone-the-repo
 ```bash
 git clone https://github.com/UW-ERSL/PyTO-AD
 cd PyTO-AD
-conda create -n PyToLib python=3.10
-conda activate PyToLib
+conda create -n pyto-ad python=3.10
+conda activate pyto-ad
 pip install -r requirements.txt        # requirements-dev.txt adds the test tools
-pip install -e .                       # optional: `import pyto` from anywhere, and the pyto-gui command
+pip install -e .                       # optional: `import pyto` from anywhere, the pyto-gui and pyto-mcp commands
 python run_gui.py                      # start the GUI
 ```
 
 **B. Install with pip from GitHub**: the library and the GUI, for your own STL parts, without cloning
 ([details](docs/getting-started/installation.md#b-install-with-pip-from-github)).
 ```bash
-conda create -n PyToLib python=3.10 && conda activate PyToLib
+conda create -n pyto-ad python=3.10 && conda activate pyto-ad
 pip install --index-url https://download.pytorch.org/whl/cpu torch     # optional: CPU-only PyTorch, much smaller
 pip install "pyto-ad @ git+https://github.com/UW-ERSL/PyTO-AD.git"
 pyto-gui                                                                # start the GUI
@@ -100,7 +100,7 @@ Run with `PYTHONPATH=src`, or run the complete version: `python docs/examples/qu
 ```bash
 python run_gui.py
 ```
-It restarts itself in the `PyToLib` environment if needed. Then work down the sidebar: Geometry → Material → Loads → Analysis → TopOpt Execute. See [Quick start: GUI](docs/getting-started/quickstart-gui.md).
+It restarts itself in the `pyto-ad` environment if needed. Then work down the sidebar: Geometry → Material → Loads → Analysis → TopOpt Execute. See [Quick start: GUI](docs/getting-started/quickstart-gui.md).
 
 To explore the benchmark problems, open `main.ipynb`: [Quick start: notebook](docs/getting-started/quickstart-notebook.md).
 

@@ -10,7 +10,7 @@ Clone the repository and install the package in a fresh environment, or use the 
 
 ```bash
 git clone https://github.com/UW-ERSL/PyTO-AD
-pip install -e PyTO-AD                # or: conda activate PyToLib
+pip install -e PyTO-AD                # or: conda activate pyto-ad
 ```
 
 Every command on this page runs from the repository root (the `PyTO-AD` folder of the clone). No command needs a `cd` into a subfolder: the scripts in `docs/paper/` find the repository, the STL models and their caches from their own location. Set once per shell:
