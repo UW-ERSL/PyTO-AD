@@ -22,7 +22,7 @@ manifold3d                               # boolean engine used by trimesh
 tetgen                                   # tetrahedral meshing (re-analysis study); tested with 0.8.4
 pyvista                                  # tested with 0.46.3 and 0.49.2 (meshing ports pv.voxelize, an error from 0.49)
 vtk
-PyQt5                                    # GUI
+PyQt5<5.15.12                            # GUI; 5.15.12 and 5.15.13 free the argv Qt reads later: crash at start
 pyvistaqt                                # GUI 3D view
 ipykernel                                # run main.ipynb
 psutil                                   # CPU check of the paper's timing study (gradient_comparison)

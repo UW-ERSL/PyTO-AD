@@ -66,10 +66,14 @@ STOP = {"MEMORY_CAP", "OUT_OF_MEMORY", "HARD_TIMEOUT", "TOO_SLOW", "INACCURATE_S
 
 def _proc_status(key):
     """VmRSS / VmHWM of this process in bytes (/proc/self/status)."""
-    with open("/proc/self/status") as f:
-        for line in f:
-            if line.startswith(key + ":"):
-                return int(line.split()[1]) * 1024
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith(key + ":"):
+                    return int(line.split()[1]) * 1024
+    except FileNotFoundError:                                   # no /proc (macOS): RSS from psutil, no VmHWM
+        import psutil
+        return psutil.Process().memory_info().rss if key == "VmRSS" else None
     return 0
 
 
@@ -746,11 +750,8 @@ def write_report(root, tag, header=""):
 
 
 def _mem_available_gb():
-    with open("/proc/meminfo") as f:
-        for line in f:
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / 1024 ** 2
-    return float("inf")
+    import psutil
+    return psutil.virtual_memory().available / 1024 ** 3
 
 
 def main(argv=None):

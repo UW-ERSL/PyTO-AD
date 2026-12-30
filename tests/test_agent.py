@@ -205,6 +205,7 @@ def test_agent_check_gradient_evaluate_export(tmp_path, capsys):
 
 def test_without_pardiso_scipy_solves_and_is_reported(tmp_path, monkeypatch):
     """Where PARDISO isn't installed (macOS), a project asking for it is solved by SciPy's SuperLU, and says so."""
+    pytest.importorskip("pypardiso")                                     # compares with a PARDISO run
     from pyto.autodiff import sparse_solve
     data = json.load(open(EXAMPLE))
     data["geometry"]["box"]["elements"] = [12, 6, 1]

@@ -26,10 +26,14 @@ GB = 1024 ** 3
 
 def proc_status(key):
     """VmRSS / VmHWM of this process in bytes."""
-    with open("/proc/self/status") as f:
-        for line in f:
-            if line.startswith(key + ":"):
-                return int(line.split()[1]) * 1024
+    try:
+        with open("/proc/self/status") as f:
+            for line in f:
+                if line.startswith(key + ":"):
+                    return int(line.split()[1]) * 1024
+    except FileNotFoundError:                                   # no /proc (macOS): RSS from psutil, no VmHWM
+        import psutil
+        return psutil.Process().memory_info().rss if key == "VmRSS" else None
     return 0
 
 

@@ -100,6 +100,10 @@ The right-hand column reads its STL files from `Models/` in the repository, whic
 **Status: not part of the release tests.** On an Apple-silicon Mac, with the steps below, `main.ipynb` runs (with
 SciPy's solver) and the GUI (`pyto-gui`) starts, but loading an STL file in the GUI does not work there yet.
 
+**zsh, the macOS shell, does not treat `#` as a comment in pasted commands,** so the comments in these guides become
+arguments (`grep: #: No such file or directory`). Run `setopt interactivecomments` once per terminal, or add it to
+`~/.zshrc`.
+
 What works, in this order:
 1. **Use a native Apple-silicon conda** (Miniforge for arm64). An Intel Anaconda on an Apple-silicon Mac runs every
    environment under Rosetta, and several dependencies then fail (see the errors below). Check first:
@@ -115,6 +119,8 @@ What works, in this order:
    conda activate pyto-ad
    pip install "pyto-ad @ git+https://github.com/UW-ERSL/PyTO-AD.git"
    ```
+   From a clone (needed for `main.ipynb` and the tests), run `pip install -r requirements-dev.txt` and
+   `pip install -e .` in the clone instead of the last line.
 3. **Take SciPy and PyTorch from conda-forge**, replacing pip's builds:
    ```bash
    pip uninstall -y scipy torch
@@ -135,6 +141,8 @@ Errors seen on the way, and their causes:
 | `A module that was compiled using NumPy 1.x cannot be run in NumPy 2.x` (from torch) | the last Intel-Mac PyTorch is built for NumPy 1 | arm64 conda (current PyTorch) |
 | `ImportError ... _spropack ... __DATA/__thread_bss has a zero-fill section type` (from scipy) | pip's SciPy build for Python 3.10 on recent macOS | SciPy from conda-forge (step 3) |
 | `OMP: Error #15: Initializing libomp.dylib, but found libomp.dylib already initialized` | two OpenMP runtimes: pip's PyTorch and conda-forge's | PyTorch from conda-forge (step 3); do not set `KMP_DUPLICATE_LIB_OK`, which may give wrong results |
+| `libc++abi: terminating due to uncaught exception of type std::bad_alloc` when `pyto-gui` starts | PyQt5 5.15.12 or 5.15.13 (installed before PyTO-AD excluded them): they free the program arguments that Qt reads later | `pip install "PyQt5<5.15.12"` |
+| `qt.qpa.fonts: ... missing font family "Segoe UI"` | the GUI asks for a Windows font | nothing to fix: Qt uses another font |
 
 ## Updating
 **A clone (A):**

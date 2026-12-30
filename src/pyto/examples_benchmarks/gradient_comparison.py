@@ -283,11 +283,8 @@ def _busy_pct():
 
 
 def _mem_available_gb():
-    with open("/proc/meminfo") as f:
-        for line in f:
-            if line.startswith("MemAvailable:"):
-                return int(line.split()[1]) / 1024 ** 2
-    return float("inf")
+    import psutil
+    return psutil.virtual_memory().available / 1024 ** 3
 
 
 def _wait_quiet(max_busy, max_wait_min):
