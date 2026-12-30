@@ -16,9 +16,10 @@ All code is in `src/pyto/`.
 | `topopt/drivers` | Optimization methods | `mma.py` (+ `mmaWrapper.py` around the `mmapy` package), `oc.py`, `_shared.py` (set-up every driver needs) |
 | `io` | Files | `stl_reader.py`, `topopt_stl_recovery.py` (voxel result → smooth STL), `solidworks_interface.py` |
 | `gui` | The desktop application | `PyTOGUI.py` (windows), `optimization_setup.py` (formulation panel and its logic, no Qt needed for the logic), `hex_plotter.py` (PyVista plotting) |
+| `agent` | Projects without the GUI, for scripts and AI agents (see `AGENTS.md`) | `project.py` (a `.pyto` JSON project: mesh, selections, loads; analysis, optimization, gradient check, evaluation, STL export), `cli.py` (`python -m pyto.agent`), `jobs.py` (background jobs, one at a time), `mcp_server.py` (MCP server over stdio) |
 | `examples_benchmarks` | Ready-made problems and the sweep runner | `hex_*_examples.py` (geometry, loads), `topopt_*_benchmarks.py` (problem enums, `TOParams` per problem), `topopt_run_benchmarks.py` (`build_benchmark`, sweeps) |
 
-**Import direction:** `core` ← `physics` ← `autodiff` ← `topopt` ← `gui` / `examples_benchmarks`. Lower layers never import higher ones, with one exception: `physics_of()` in `autodiff/qoi/responses.py` imports the solver classes lazily to name the physics. Keep it that way: a new solver shouldn't need to know about optimizers.
+**Import direction:** `core` ← `physics` ← `autodiff` ← `topopt` ← `gui` / `examples_benchmarks`, with `agent` on top (it reuses the formulation logic of `gui/optimization_setup.py`, which needs no Qt). Lower layers never import higher ones, with one exception: `physics_of()` in `autodiff/qoi/responses.py` imports the solver classes lazily to name the physics. Keep it that way: a new solver shouldn't need to know about optimizers.
 
 ## One MMA iteration
 ```mermaid

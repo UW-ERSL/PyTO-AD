@@ -25,6 +25,7 @@ dev = ["pytest", "ipykernel"]
 
 [project.scripts]
 pyto-gui = "pyto.gui.PyTOGUI:main"
+pyto-mcp = "pyto.agent.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

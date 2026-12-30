@@ -1,7 +1,8 @@
-"""Headless project runner (pyto.io.project_manager) and the selection keys (pyto.core.selections)."""
+"""The agent package: the project runner (pyto.agent.project), the CLI, jobs and the MCP server; selection keys (pyto.core.selections)."""
 import copy
 import json
 import os
+import time
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,8 +10,8 @@ import pytest
 
 from pyto.core.hex_mesher import HexMesher
 from pyto.core.selections import node_set, outward_face_nodes
-from pyto import agent
-from pyto.io import project_manager as pm
+from pyto.agent import cli as agent
+from pyto.agent import project as pm
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLE = os.path.join(REPO, "docs", "examples", "box_cantilever.pyto")
@@ -215,3 +216,107 @@ def test_without_pardiso_scipy_solves_and_is_reported(tmp_path, monkeypatch):
     assert res["structural"]["max_displacement"] == pytest.approx(with_pardiso["structural"]["max_displacement"], rel=1e-8)
     data["analysis_settings"]["solver_type"] = "SPSOLVE"                  # any other request is kept as it is
     assert pm.run_project(_write(tmp_path, data), str(tmp_path / "c"), mode="validate")["solver"] == "SPSOLVE"
+
+
+def _wait(job, states=("done", "cancelled", "died"), timeout=300):
+    from pyto.agent import jobs
+    end = time.time() + timeout
+    while (info := jobs.status(job))["state"] not in states:
+        assert time.time() < end, info
+        time.sleep(0.5)
+    return info
+
+
+def test_background_jobs_run_one_at_a_time_and_cancel(tmp_path, monkeypatch, capsys):
+    """--background returns a job id at once; jobs take turns; job reports the reply; cancel stops queued and running jobs."""
+    from pyto.agent import jobs
+    monkeypatch.setenv("PYTO_AGENT_HOME", str(tmp_path / "home"))
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [12, 6, 1]
+    data["optimization"]["method"]["max_iterations"] = 5
+    project = _write(tmp_path, data)
+
+    ids = []
+    for out in ("a", "b"):
+        assert agent.main(["optimize", project, "--output", str(tmp_path / out), "--background"]) == 0
+        reply = json.loads(capsys.readouterr().out)
+        assert reply["ok"] and reply["result"]["state"] in ("queued", "running")
+        ids.append(reply["result"]["job"])
+    a, b = (_wait(j) for j in ids)
+    assert a["state"] == b["state"] == "done" and a["exit_code"] in (0, 2)
+    assert a["reply"]["ok"] and "success" in a["reply"]["result"]["optimization"]
+    assert a["reply"]["output"] == str(tmp_path / "a") and (tmp_path / "b" / "design.vtu").exists()
+    assert a["ended"] <= b["started"] or b["ended"] <= a["started"]        # one at a time
+    assert agent.main(["job"]) == 0
+    assert [j["job"] for j in json.loads(capsys.readouterr().out)["result"]["jobs"]] == ids
+
+    import fcntl
+    data["geometry"]["box"]["elements"] = [40, 20, 2]                        # runs for some seconds
+    data["optimization"]["method"]["max_iterations"] = 500
+    long_project = _write(tmp_path, data, "long.pyto")
+    with open(tmp_path / "home" / "jobs" / "lock", "a") as lock:              # another job holds the lock
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        queued = jobs.submit(["optimize", long_project, "--output", str(tmp_path / "c")], str(tmp_path / "c"))["job"]
+        while "pid" not in jobs._read(queued):
+            time.sleep(0.2)
+        time.sleep(2)
+        assert jobs.status(queued)["state"] == "queued"
+        assert agent.main(["cancel", queued]) == 0
+        assert json.loads(capsys.readouterr().out)["result"]["state"] == "cancelled"
+    running = jobs.submit(["optimize", long_project, "--output", str(tmp_path / "d")], str(tmp_path / "d"))["job"]
+    _wait(running, states=("running",))
+    assert jobs.cancel(running)["state"] == "cancelled"
+    time.sleep(1)
+    assert not any(jobs._alive(jobs._read(j)["pid"]) for j in (running, queued))
+    assert jobs.cancel(ids[0])["state"] == "done"                             # a finished job stays done
+    assert agent.main(["job", "nosuchjob"]) == 1 and "No job" in json.loads(capsys.readouterr().out)["error"]
+
+
+def test_mcp_server(tmp_path):
+    """The MCP server over stdio: initialize, the tool list, a tool call with the project inline, optimize as a job."""
+    import subprocess
+    import sys
+    env = {**os.environ, "PYTO_AGENT_HOME": str(tmp_path / "home")}
+    server = subprocess.Popen([sys.executable, "-m", "pyto.agent.mcp_server"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True, env=env)
+
+    def rpc(method, params=None, id=1):
+        server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params or {}}) + "\n")
+        server.stdin.flush()
+        reply = json.loads(server.stdout.readline())
+        assert reply["id"] == id
+        return reply
+
+    def tool(name, **arguments):
+        result = rpc("tools/call", {"name": name, "arguments": arguments})["result"]
+        return result["isError"], json.loads(result["content"][0]["text"])
+
+    try:
+        init = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                  "clientInfo": {"name": "test", "version": "0"}})["result"]
+        assert init["protocolVersion"] == "2025-06-18" and "tools" in init["capabilities"]
+        server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+        tools = {t["name"] for t in rpc("tools/list", id=2)["result"]["tools"]}
+        assert tools == {"validate", "analyze", "check_gradient", "optimize", "evaluate", "export", "job", "cancel"}
+
+        data = json.load(open(EXAMPLE))
+        data["geometry"]["box"]["elements"] = [12, 6, 1]
+        data["optimization"]["method"]["max_iterations"] = 5
+        error, reply = tool("validate", project=data)                         # the project itself, not a path
+        assert not error and reply["result"]["selections"]["Left"] == 14
+        error, reply = tool("optimize", project=_write(tmp_path, data))
+        assert not error and reply["result"]["state"] in ("queued", "running")
+        job = reply["result"]["job"]
+        for _ in range(300):
+            error, reply = tool("job", job_id=job)
+            if reply["result"]["state"] != "queued" and reply["result"]["state"] != "running":
+                break
+            time.sleep(0.5)
+        assert reply["result"]["state"] == "done" and reply["result"]["reply"]["result"]["optimization"]["iterations"] <= 5
+        error, reply = tool("evaluate", project=_write(tmp_path, data))
+        assert not error and reply["result"]["evaluation"]["constraints_met"] in (True, False)
+        assert rpc("tools/call", {"name": "nope", "arguments": {}}, id=3)["error"]["code"] == -32602
+        assert rpc("resources/list", id=4)["error"]["code"] == -32601
+    finally:
+        server.stdin.close()
+        server.wait(timeout=30)

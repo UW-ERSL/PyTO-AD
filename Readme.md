@@ -111,6 +111,7 @@ To explore the benchmark problems, open `main.ipynb`: [Quick start: notebook](do
 | optimize a custom quantity | [Expressions](docs/code/expressions.md), [User-defined functions](docs/code/user-defined-functions.md) |
 | use the GUI | [GUI overview](docs/gui/overview.md) |
 | plot and export results | [Post-processing](docs/postprocessing/history-and-convergence.md) |
+| run PyTO-AD from a script or an AI agent (a JSON project in, JSON results out) | [AGENTS.md](AGENTS.md), [Projects](docs/gui/projects.md#run-a-project-without-the-gui) |
 | add physics, filters, methods or ML | [Extending PyTO-AD](docs/extending/architecture.md) |
 | run the benchmarks or the tests | [Benchmarks from code](docs/code/benchmarks-from-code.md), [Testing](docs/reference/testing.md) |
 | reproduce the paper's results | [Reproducing the paper](docs/reference/reproducing-the-paper.md) |
@@ -119,6 +120,7 @@ To explore the benchmark problems, open `main.ipynb`: [Quick start: notebook](do
 | Path | Contents |
 |---|---|
 | `src/pyto/` | the library ([architecture](docs/extending/architecture.md)) |
+| `AGENTS.md` | how an AI agent or a script sets up and runs an optimization: commands, workflow, what to report |
 | `docs/` | documentation and runnable examples |
 | `run_gui.py` | GUI launcher |
 | `main.ipynb` | benchmark notebook |

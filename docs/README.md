@@ -37,7 +37,7 @@ New here? Start with **[Installation](getting-started/installation.md)**, then t
 | [Analysis](gui/analysis.md) | Mesh, analyse, and look at deformation, stress and temperature |
 | [Optimization setup](gui/optimization-setup.md) | Objective, constraints, method, gradient; validate and run |
 | [Manufacturing options](gui/manufacturing-options.md) | Symmetry, cyclic symmetry, extrusion, keep-solid |
-| [Projects](gui/projects.md) | Save and load your work |
+| [Projects](gui/projects.md) | Save and load your work; run a project without the GUI, from a script or an AI agent |
 | [From the GUI to code](gui/gui-to-code.md) | Reproduce a GUI setup in a Python script |
 
 ## Part 3: Results and post-processing

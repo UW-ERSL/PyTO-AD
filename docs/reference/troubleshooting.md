@@ -8,7 +8,8 @@ This page lists common problems and error messages, with their cause and fix. Se
 | `The GUI needs ..., which this Python (...) does not have, and the conda environment 'PyToLib' was not found` | `run_gui.py` couldn't find the environment | create it ([Installation](../getting-started/installation.md)), or set `PYTO_CONDA_ENV=<your env>` |
 | `ModuleNotFoundError: No module named 'pyto'` in your script | `src/` isn't on the import path | `export PYTHONPATH=/path/to/PyTO/src`, or `sys.path.insert(0, ".../src")` |
 | no windows appear, or plots are empty | headless variables are set (`PYVISTA_OFF_SCREEN`, `MPLBACKEND=Agg`) | unset them for interactive use; `run_gui.py` clears them itself |
-| `pypardiso` fails to install (macOS) | not available on macOS | skip it; use `Solvers.SPSOLVE` (GUI: **Solver Type → SPSOLVE**) |
+| `pypardiso` fails to install (macOS) | not available on macOS | skip it; a PARDISO request is then solved by `Solvers.SPSOLVE` (warning below) |
+| warning: `PARDISO is not installed: SciPy's SuperLU (Solvers.SPSOLVE) solves instead.` | PARDISO (the default) was requested, but `pypardiso` isn't installed, e.g. on macOS | nothing to do: the result is the same, the solve is slower; for large problems use `DPCG` or `DPCG_MF` ([Linear solvers](../getting-started/installation.md#linear-solvers)) |
 | warning: `Solvers.PYAMG is not implemented for the torch-autodiff sparse solve path ... falling back` | PYAMG isn't available during optimization | use PARDISO, SPSOLVE or DPCG; the result is correct anyway |
 | warning: `Maximum iterations reached in DPCG` or `PCG did not converge` | the iterative solve stopped early (very stiff contrasts, or no deflation space) | use PARDISO for problems below ~100 000 dofs; for large ones build the deflation space as `build_benchmark` does |
 

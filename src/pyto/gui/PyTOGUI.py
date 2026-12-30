@@ -6117,7 +6117,7 @@ class ProjectsWindow(QtWidgets.QDialog):
             return
         if project_data.get("geometry") and not project_data.get("stl_file_path"):
             QtWidgets.QMessageBox.warning(self, "Load Error", "This project describes its geometry in the file (a box), "
-                                          "which the GUI cannot open. Run it with: python -m pyto.io.project_manager "
+                                          "which the GUI cannot open. Run it with: python -m pyto.agent.project "
                                           + os.path.basename(filename))
             return
 

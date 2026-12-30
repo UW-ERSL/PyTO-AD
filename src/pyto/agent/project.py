@@ -7,15 +7,12 @@ to the output directory (default: results/ next to the project). The other modes
 Every value is SI (m, N, Pa, kg/m^3, K, W, m/s^2). The GUI's settings.unit_system only changes what the GUI displays
 (and the area unit of heat fluxes, as in the GUI). The keys are described in docs/gui/projects.md.
 
-    python -m pyto.io.project_manager project.pyto [--output DIR]
+    python -m pyto.agent.project project.pyto [--output DIR]
 """
 import argparse
-import glob
 import json
 import os
-import sys
 import time
-import traceback
 
 import numpy as np
 
@@ -461,41 +458,9 @@ def _save(results, output_dir, name, start):
     return results
 
 
-class ProjectManager:
-    def execute_project(self, project_file, output_dir=None):
-        """run_project, printing the error instead of raising: the results, or None on an error."""
-        try:
-            return run_project(project_file, output_dir)
-        except Exception as e:
-            print(f"Error executing project: {e}")
-            traceback.print_exc()
-            return None
-
-    @classmethod
-    def run_from_cli(cls):
-        parser = argparse.ArgumentParser(description="Execute PyTO project file")
-        parser.add_argument("project", help="Path to .pyto project file")
-        parser.add_argument("--output", type=str, help="Output directory for results")
-        args = parser.parse_args()
-        if not os.path.exists(args.project):
-            print(f"Error: Project file not found: {args.project}")
-            sys.exit(1)
-        sys.exit(0 if cls().execute_project(args.project, args.output) else 1)
-
-
-def execute_all_projects_in_models():
-    models_dir = os.path.join(REPO_ROOT, "Models")
-    pyto_files = glob.glob(os.path.join(models_dir, "**", "*.pyto"), recursive=True)
-    print(f"Found {len(pyto_files)} project files in {models_dir}")
-    manager = ProjectManager()
-    for project_file in pyto_files:
-        print(f"\n--- Executing project: {project_file} ---")
-        manager.execute_project(project_file)
-
-
 if __name__ == "__main__":
-    # If no arguments, run all projects in ../Models
-    if len(sys.argv) == 1:
-        execute_all_projects_in_models()
-    else:
-        ProjectManager.run_from_cli()
+    parser = argparse.ArgumentParser(description="Run a .pyto project: the analysis, then its optimization if any.")
+    parser.add_argument("project", help="path to the .pyto project file")
+    parser.add_argument("--output", help="output directory (default: results/ next to the project)")
+    args = parser.parse_args()
+    run_project(args.project, args.output)
