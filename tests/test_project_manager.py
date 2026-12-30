@@ -160,3 +160,58 @@ def test_agent_cli(tmp_path, capsys):
     assert not reply["ok"] and "no 'optimization'" in reply["error"]
     calls = [json.loads(l) for l in open(out / "agent_calls.jsonl")]
     assert [c["command"] for c in calls] == ["validate", "optimize", "optimize"] and calls[-1]["traceback"]
+
+
+def test_agent_check_gradient_evaluate_export(tmp_path, capsys):
+    """check_gradient, then evaluate and export the design that optimize wrote; each writes its own JSON file."""
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [12, 6, 2]
+    data["optimization"]["method"]["max_iterations"] = 10
+    out = tmp_path / "out"
+    project = _write(tmp_path, data)
+
+    def call(*args):
+        code = agent.main([*args, "--output", str(out)])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, reply = call("check_gradient", project)
+    assert code == 0 and reply["result"]["gradient_check"]["passed"]
+    assert {f["name"] for f in reply["result"]["gradient_check"]["functions"]} == {"objective", "constraint 1"}
+    code, reply = call("evaluate", project)
+    assert code == 1 and "design.vtu" in reply["error"]                   # nothing optimized yet
+
+    _, opt = call("optimize", project)
+    opt = opt["result"]["optimization"]
+    code, reply = call("evaluate", project)
+    ev = reply["result"]["evaluation"]
+    assert code == 0 and ev["constraints_met"] == opt["constraints"][0]["met"]
+    assert ev["objective"] == pytest.approx(opt["objective"]["final_design"], rel=1e-6)
+    assert ev["constraints"][0]["value"] == pytest.approx(opt["constraints"][0]["final_design"], rel=1e-6)
+
+    data["structuralBC"]["loads"][0]["force"] = [0.0, -2000.0, 0.0]      # the same design under twice the load
+    _, reply = call("evaluate", _write(tmp_path, data, "twice.pyto"), "--design", str(out / "design.vtu"))
+    assert reply["result"]["evaluation"]["structural"]["compliance"] == pytest.approx(4 * ev["structural"]["compliance"])
+    data["geometry"]["box"]["elements"] = [24, 12, 2]
+    code, reply = call("evaluate", _write(tmp_path, data, "fine.pyto"), "--design", str(out / "design.vtu"))
+    assert code == 1 and "is not this project's mesh" in reply["error"]
+
+    code, reply = call("export", project, "--smoothing", "gaussian")
+    exp = reply["result"]["export"]
+    assert code == 0 and exp["watertight"] and exp["volume_check_ok"] and (out / "design.stl").exists()
+    assert json.load(open(out / "results.json"))["optimization"] == opt   # not overwritten by the other commands
+    assert all((out / f).exists() for f in ("gradient_check.json", "evaluation.json", "export.json"))
+
+
+def test_without_pardiso_scipy_solves_and_is_reported(tmp_path, monkeypatch):
+    """Where PARDISO isn't installed (macOS), a project asking for it is solved by SciPy's SuperLU, and says so."""
+    from pyto.autodiff import sparse_solve
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [12, 6, 1]
+    del data["optimization"]
+    with_pardiso = pm.run_project(_write(tmp_path, data), str(tmp_path / "a"), mode="analyze")
+    monkeypatch.setattr(sparse_solve, "pypardiso", None)
+    res = pm.run_project(_write(tmp_path, data), str(tmp_path / "b"), mode="analyze")
+    assert with_pardiso["solver"] == "PARDISO" and res["solver"].startswith("SPSOLVE (SciPy")
+    assert res["structural"]["max_displacement"] == pytest.approx(with_pardiso["structural"]["max_displacement"], rel=1e-8)
+    data["analysis_settings"]["solver_type"] = "SPSOLVE"                  # any other request is kept as it is
+    assert pm.run_project(_write(tmp_path, data), str(tmp_path / "c"), mode="validate")["solver"] == "SPSOLVE"

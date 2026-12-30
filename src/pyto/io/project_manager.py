@@ -1,6 +1,8 @@
 """Run a .pyto project without the GUI: the FE analysis of the full design and, when the project has an
 'optimization' entry, the topology optimization (MMA). Writes results.json, and design.vtu after an optimization,
-to the output directory (default: results/ next to the project).
+to the output directory (default: results/ next to the project). The other modes check the gradients
+(gradient_check.json), re-analyze a design.vtu under the project's loads (evaluation.json), or turn it into an STL
+(design.stl, export.json).
 
 Every value is SI (m, N, Pa, kg/m^3, K, W, m/s^2). The GUI's settings.unit_system only changes what the GUI displays
 (and the area unit of heat fluxes, as in the GUI). The keys are described in docs/gui/projects.md.
@@ -22,6 +24,7 @@ import pyto.core.mat_lib as mat_lib
 import pyto.physics.structural.hex_structural_fea as fea
 import pyto.physics.thermal.hex_thermal_fea as hex_thermal_fea
 import pyto.solve.numpy_backend as lin_solv
+from pyto.autodiff import sparse_solve
 from pyto.core.hex_mesher import HexMesher
 from pyto.core.selections import heat_flux_total, node_set
 
@@ -256,15 +259,113 @@ def optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, outp
             "design": "design.vtu"}
 
 
-MODES = ("run", "validate", "analyze", "optimize")
+def gradient_check(data, physics, mesh, mat, bcs, solver, body_force, selections):
+    """(summary, check) of the project's formulation: its gradients (autograd, or the analytical ones) against central
+    finite differences on 5 elements of a random grey design, through the density filter (capabilities.check_gradient)."""
+    from pyto.topopt.capabilities import check_gradient
+    _spec, plan, fe_solver, summary = formulation(data, physics, mesh, mat, bcs, solver, body_force, selections)
+    checks = check_gradient(plan.to_params, fe_solver, n_elements=5, tol=1e-3)
+    return summary, {"passed": all(c.ok for c in checks), "elements": 5, "tolerance": 1e-3,
+                     "functions": [{"name": c.name, "max_rel_error": c.max_rel_error, "ok": c.ok} for c in checks]}
 
 
-def run_project(project_file, output_dir=None, mode="run"):
+def evaluate(data, physics, mesh, mat, bcs, solver, body_force, selections, analyses, design):
+    """A finished design (the design.vtu of an earlier run, on the same mesh) under this project's supports and loads:
+    the analyses with the optimizer's material law (solid region: density > 0.5), and the objective and constraints of
+    the project's 'optimization' entry if it has one. Stress constraints are evaluated at the design's peak: the
+    optimizer's adaptive p-norm scaling is set to peak / p-norm."""
+    import pyvista as pv
+    import torch
+    from pyto.autodiff.material_model import MaterialModel
+    from pyto.gui.optimization_setup import display_objective, final_design_summary
+    vtu = pv.read(design)
+    if "density" not in vtu.cell_data:
+        raise ValueError(f"{design} has no element densities (cell data 'density'); write it with optimize again.")
+    x = np.asarray(vtu.cell_data["density"], dtype=float)
+    centres = np.asarray(mesh.node_xyz)[np.asarray(mesh.elemArray)[:, :8]].mean(axis=1)
+    if len(x) != mesh.num_elems or not np.allclose(vtu.cell_centers().points, centres,
+                                                   atol=1e-6 * float(np.ptp(centres, axis=0).max())):
+        raise ValueError(f"The design's mesh ({len(x)} elements) is not this project's mesh ({mesh.num_elems}): "
+                         "keep the geometry and the elements, change only supports, loads or the formulation.")
+    xt, mm = torch.tensor(x), MaterialModel.SIMP
+    mesh.elemPseudoDensity = x
+    out = {"design": os.path.abspath(design), "volume_fraction": float(x.mean())}
+    for kind in analyses:
+        fe = make_solver(kind, mesh, mat, bcs, solver, body_force)
+        sol = fe.solve(xt, mm)
+        summary = final_design_summary(fe, kind)
+        if kind == "structural":
+            u = np.asarray(sol.detach() if hasattr(sol, "detach") else sol, dtype=float).ravel()
+            load_nodes = np.flatnonzero(np.abs(bcs[0].force.reshape(-1, 3)).sum(axis=1))
+            solid_nodes = np.unique(np.asarray(mesh.elemArray)[x > 0.5][:, :8])
+            out["structural"] = {"compliance": float(bcs[0].force @ u),
+                                 "max_displacement": summary["max_displacement"],
+                                 "max_von_mises": summary["max_von_mises"], "yield_ratio": summary["yield_ratio"],
+                                 "load_nodes_on_solid": f"{np.isin(load_nodes, solid_nodes).sum()}/{len(load_nodes)}"}
+        else:
+            T = np.asarray(fe.sol.detach() if hasattr(fe.sol, "detach") else fe.sol, dtype=float)
+            out["thermal"] = {"min_temperature": float(T.min()), "max_temperature": summary["max_temperature"]}
+    if data.get("optimization"):
+        from pyto.autodiff.qoi import compute_constraint_and_gradient, compute_objective_and_gradient
+        from pyto.autodiff.qoi.stress import compute_pnorm_stress_autograd
+        from pyto.topopt.common import TO_QOI
+        from pyto.topopt.drivers._shared import compute_element_stiffness
+        from pyto.topopt.drivers.mma import _constraint_report
+        spec, plan, fe_solver, summary = formulation(data, physics, mesh, mat, bcs, solver, body_force, selections)
+        tp = plan.to_params
+        with torch.no_grad():
+            sol = fe_solver.solve(xt, mm)
+            stress = (TO_QOI.MAX_VONMISES_STRESS, TO_QOI.STRESS_FAILURE_FACTOR)
+            if tp.Objective[0] in stress or any(c[0] in stress for c in tp.Constraints):
+                pnorm, peak = compute_pnorm_stress_autograd(sol, xt, fe_solver)
+                tp.stress_scaling = float(peak / pnorm)
+            KE = torch.tensor(compute_element_stiffness(fe_solver))
+            obj = compute_objective_and_gradient(tp, sol, xt, fe_solver, KE, mm)
+            g = np.asarray(compute_constraint_and_gradient(tp, sol, xt, fe_solver, KE, mm)[0], dtype=float).ravel()
+        out["formulation"] = summary
+        out["objective"] = display_objective(spec, [obj.detach().numpy()])[0]
+        out["constraints"] = [{"expression": name, "op": op, "limit": rhs, "value": value, "met": bool(gi <= 0.01)}
+                              for (name, value, op, rhs), gi in zip(_constraint_report(tp, g), g)]
+        out["constraints_met"] = all(c["met"] for c in out["constraints"])
+    return out
+
+
+def export_stl(data, project_file, design, output_dir, smoothing=None):
+    """design.stl from a design.vtu, as the GUI's STL recovery makes it: the density is smoothed ('cnn' or
+    'gaussian'), and its void isosurface at 0.5 is subtracted from the design domain (the project's STL, or its box).
+    The part's volume is checked against the voxel design's (elements with density >= 0.5)."""
+    import pyvista as pv
+    from pyto.io.topopt_stl_recovery import (DEFAULT_SMOOTHING, extract_isosurface, recovered_volume_check,
+                                             subtract_voids_from_stl, to_trimesh)
+    vtu = pv.read(design)
+    smoothing = smoothing or DEFAULT_SMOOTHING
+    domain = pv.Box(bounds=vtu.bounds).triangulate().clean() if (data.get("geometry") or {}).get("box") else \
+        pv.read(find_stl(data.get("stl_file_path", ""), project_file)).clean().triangulate().compute_normals()
+    part = subtract_voids_from_stl(domain, extract_isosurface(vtu, isovalue=0.5, method=smoothing))
+    density = np.asarray(vtu.cell_data["density"] if "density" in vtu.cell_data else
+                         vtu.point_data_to_cell_data().cell_data["density"], dtype=float)
+    ok, ratio = recovered_volume_check(part, float(vtu.compute_cell_sizes()["Volume"][density >= 0.5].sum()))
+    os.makedirs(output_dir, exist_ok=True)
+    part.save(os.path.join(output_dir, "design.stl"))
+    return {"stl": "design.stl", "smoothing": smoothing, "triangles": int(part.n_cells),
+            "watertight": bool(to_trimesh(part).is_watertight), "volume_ratio": float(ratio),
+            "volume_check_ok": bool(ok)}
+
+
+MODES = ("run", "validate", "analyze", "optimize", "check_gradient", "evaluate", "export")
+RESULT_FILES = {"check_gradient": "gradient_check.json", "evaluate": "evaluation.json", "export": "export.json"}
+
+
+def run_project(project_file, output_dir=None, mode="run", design=None, smoothing=None):
     """A project's analysis and optimization; returns the results, also written to <output_dir>/results.json.
 
     mode: 'run' (the analysis, then the optimization if the project has one), 'analyze' (the analysis only),
     'optimize' (both; the project must have an optimization), 'validate' (mesh, selections and formulation checked;
-    nothing solved or written)."""
+    nothing solved or written), 'check_gradient' (the formulation's gradients against finite differences),
+    'evaluate' (a finished design under this project's loads), 'export' (the design as an STL surface).
+    The last three write gradient_check.json, evaluation.json or export.json (+ design.stl) instead of results.json.
+    design: the design.vtu that evaluate and export read (default: <output_dir>/design.vtu).
+    smoothing: export's density smoothing, 'cnn' (the GUI's default) or 'gaussian'."""
     if mode not in MODES:
         raise ValueError(f"mode {mode!r} is not one of {MODES}.")
     start = time.time()
@@ -275,15 +376,25 @@ def run_project(project_file, output_dir=None, mode="run"):
         raise ValueError(f"units {units!r}: the project runner reads SI values only "
                          f"({', '.join(SI_UNITS.values())}).")
     with_optimization = mode != "analyze" and bool(data.get("optimization"))
-    if mode == "optimize" and not with_optimization:
+    if mode in ("optimize", "check_gradient") and not with_optimization:
         raise ValueError("The project has no 'optimization' entry.")
     output_dir = output_dir or os.path.join(os.path.dirname(os.path.abspath(project_file)), "results")
+    design = design or os.path.join(output_dir, "design.vtu")
+    if mode in ("evaluate", "export") and not os.path.isfile(design):
+        raise FileNotFoundError(f"Design file not found: {design} (run optimize first, or give --design).")
+    if mode == "export":
+        return _save({"project": os.path.abspath(project_file), "units": SI_UNITS,
+                      "export": export_stl(data, project_file, design, output_dir, smoothing)},
+                     output_dir, RESULT_FILES[mode], start)
 
     mesh, stl_geom = build_mesh(data, project_file)
     selections, supports, loads, fixed_temps, heat = boundary_conditions(data, mesh, stl_geom)
     mat = material(data.get("material_data"))
     solver = getattr(lin_solv.Solvers, (data.get("analysis_settings") or {}).get("solver_type", "PARDISO"),
                      lin_solv.Solvers.PARDISO)
+    solver_used = solver.name
+    if solver == lin_solv.Solvers.PARDISO and sparse_solve.pypardiso is None:          # e.g. macOS
+        solver, solver_used = lin_solv.Solvers.SPSOLVE, "SPSOLVE (SciPy's SuperLU; PARDISO is not installed)"
     acceleration = [float((data.get("body_force") or {}).get(k, 0.0)) for k in "XYZ"]
     body_force = bound_cond.elem_body_force_from_acceleration(mesh, mat.mass_density, acceleration)
     bcs = (structural_bc(mesh, supports, loads), thermal_bc(mesh, fixed_temps, heat))
@@ -292,6 +403,7 @@ def run_project(project_file, output_dir=None, mode="run"):
     results = {"project": os.path.abspath(project_file), "units": {**SI_UNITS, "temperature": temperature_unit},
                "elements": int(mesh.num_elems),
                "nodes": int(mesh.num_nodes),
+               "solver": solver_used,
                "selections": {name: len(next(iter(s.values()))) for name, s in selections.items()}}
 
     has_thermal = bool(fixed_temps or heat)
@@ -307,6 +419,14 @@ def run_project(project_file, output_dir=None, mode="run"):
             results["formulation"] = formulation(data, physics, mesh, mat, bcs, solver, body_force, selections)[3]
         results["time"] = time.time() - start
         return results
+    if mode == "check_gradient":
+        results["formulation"], results["gradient_check"] = gradient_check(
+            data, physics, mesh, mat, bcs, solver, body_force, selections)
+        return _save(results, output_dir, RESULT_FILES[mode], start)
+    if mode == "evaluate":
+        results["evaluation"] = evaluate(data, physics, mesh, mat, bcs, solver, body_force, selections, analyses,
+                                         design)
+        return _save(results, output_dir, RESULT_FILES[mode], start)
 
     os.makedirs(output_dir, exist_ok=True)
     if "structural" in analyses:
@@ -330,9 +450,13 @@ def run_project(project_file, output_dir=None, mode="run"):
         results["optimization"] = optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, output_dir)
         print(f"Optimization: {'success' if results['optimization']['success'] else 'not successful'}"
               + (f" ({results['optimization']['message']})" if results["optimization"]["message"] else ""))
+    return _save(results, output_dir, "results.json", start)
 
+
+def _save(results, output_dir, name, start):
     results["time"] = time.time() - start
-    with open(os.path.join(output_dir, "results.json"), "w") as f:
+    os.makedirs(output_dir, exist_ok=True)
+    with open(os.path.join(output_dir, name), "w") as f:
         json.dump(results, f, indent=2)
     return results
 

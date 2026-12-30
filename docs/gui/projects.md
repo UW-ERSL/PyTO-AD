@@ -32,7 +32,7 @@ The mesh and results are **not** stored. After loading, click **Generate Mesh**,
 ```
 python -m pyto.io.project_manager project.pyto [--output DIR]
 ```
-This meshes the part, solves the full design, and runs the topology optimization if the project has an `optimization` entry (MMA only). It writes `results.json` to `DIR` (default: `results/` next to the project): units, mesh size, the number of nodes in each selection, and the analysis maxima. For an optimization it also holds the success flag, message and stop reason, the formulation with the aggregate (mean or p-norm) of each displacement or temperature, and the objective, volume fraction and each constraint (with its limit) for both the last iterate (grey) and the final (0/1) design, and with a `MaxStress()` or `StressFailureFactor()` constraint the true peak stress against its limit (`stress_peak`). The final density is written to `design.vtu`. Python-function formulations are refused. Thermo-structural optimization isn't available here yet.
+This meshes the part, solves the full design, and runs the topology optimization if the project has an `optimization` entry (MMA only). It writes `results.json` to `DIR` (default: `results/` next to the project): units, mesh size, the linear solver that ran (`solver`: SciPy's `SPSOLVE` where PARDISO isn't installed, e.g. on macOS), the number of nodes in each selection, and the analysis maxima. For an optimization it also holds the success flag, message and stop reason, the formulation with the aggregate (mean or p-norm) of each displacement or temperature, and the objective, volume fraction and each constraint (with its limit) for both the last iterate (grey) and the final (0/1) design, and with a `MaxStress()` or `StressFailureFactor()` constraint the true peak stress against its limit (`stress_peak`). The final density is written to `design.vtu`. Python-function formulations are refused. Thermo-structural optimization isn't available here yet.
 
 **Units.** Every value is SI: m, N, Pa, kg/m³, K, W, m/s². STL coordinates are read as metres. `settings.unit_system` only changes what the GUI displays (and the area unit of a heat flux, as in the GUI). Temperatures are used as typed, in `settings.temperature_unit` (kelvin by default), and `results.json` reports them in that unit. The optional key `"units": "SI"` states this; any other value is an error.
 
@@ -53,7 +53,7 @@ A selection, support, load or thermal entry gives its nodes by `selection` (a na
 
 The runner also names the nodes `Support1`, `Supports`, `Load1`, `Loads`, `FixedTemp1` and `HeatSource1`, as the GUI does. With **Keep fixed faces** on, `FixedFaces` holds the surface elements that touch a support. A selection with no node is an error.
 
-For scripts and agents, `python -m pyto.agent validate|analyze|optimize project.pyto` prints one JSON reply on stdout and logs each call; see `AGENTS.md` in the repository root.
+For scripts and agents, `python -m pyto.agent validate|analyze|check_gradient|optimize|evaluate|export project.pyto` prints one JSON reply on stdout and logs each call. `check_gradient` compares the gradients with finite differences, `evaluate` re-analyzes an optimized `design.vtu` under the project's supports, loads and formulation (same geometry and elements), and `export` writes the design as `design.stl`; see `AGENTS.md` in the repository root.
 
 Example: `docs/examples/box_cantilever.pyto` (a cantilever beam with compliance minimized at volume fraction 0.5). The GUI can't open box projects.
 

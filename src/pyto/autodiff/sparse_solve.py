@@ -255,7 +255,7 @@ class _PardisoSolve:
 
 
 class _DirectEachTime:
-    """Solvers without reusable factors here (PETSc, or PARDISO missing): each solve is a fresh direct solve."""
+    """Solvers without reusable factors here (PETSc): each solve is a fresh direct solve."""
 
     def __init__(self, A_csc, kind, options):
         self.A, self.kind, self.options = A_csc, kind, options
@@ -466,6 +466,10 @@ def _solver_setup(solver, solver_options, keep):
             "(pyto.autodiff.sparse_solve) -- falling back to a direct SPSOLVE factorization.",
             stacklevel=3,
         )
+        solver_kind = "spsolve"
+    if solver_kind == "pardiso" and pypardiso is None:      # e.g. macOS: SciPy's SuperLU, its factors reused
+        import warnings
+        warnings.warn("PARDISO is not installed: SciPy's SuperLU (Solvers.SPSOLVE) solves instead.", stacklevel=3)
         solver_kind = "spsolve"
 
     # Pass an empty dict if None, to be handled gracefully downstream

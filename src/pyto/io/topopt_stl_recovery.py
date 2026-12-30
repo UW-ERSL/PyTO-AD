@@ -135,7 +135,11 @@ def _void_field(vtu):
 
 def _contour(field, origin, spacing, isovalue):
     grid = pv.ImageData(dimensions=field.shape, spacing=spacing, origin=origin)
-    grid.point_data["smoothed"] = np.asarray(field, dtype=float).flatten(order='F')
+    # A grid value at (or within 1e-3 of) the iso-level puts several surface vertices on that grid node; merged, they
+    # leave non-manifold edges and the boolean subtraction fails. Move these values just below the level.
+    field = np.asarray(field, dtype=float)
+    field = np.where(abs(field - isovalue) < 1e-3, isovalue - 1e-3, field)
+    grid.point_data["smoothed"] = field.flatten(order='F')
     return grid.contour([isovalue], scalars="smoothed", method='marching_cubes')
 
 

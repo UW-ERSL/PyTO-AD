@@ -1479,9 +1479,9 @@ class HexMesher:
 		# Add field data to cell data
 		pv_mesh.cell_data[density_field] = filtered_field
 		
-		# Convert cell data to point data if necessary
+		# Add the field as point data too (averaged to the nodes, for isosurfaces); the element values stay as cell data
 		if density_field in  pv_mesh.cell_data:
-			pv_mesh =  pv_mesh.cell_data_to_point_data()
+			pv_mesh =  pv_mesh.cell_data_to_point_data(pass_cell_data=True)
 		# Extract the isosurface of the region below the threshold
 		if density_field not in  pv_mesh.point_data:
 			print(f"Density field '{density_field}' not found in point_data.")
