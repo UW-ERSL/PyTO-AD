@@ -72,8 +72,8 @@ studies read their STL files from `Models/` in the repository, so they need a cl
 [Installation](docs/getting-started/installation.md).
 
 **Platforms:** tested on Linux. Windows (Intel CPU): the GUI and `main.ipynb` have been run. **macOS** (Apple silicon, native arm64 conda,
-SciPy and PyTorch from conda-forge): `main.ipynb` runs and the GUI starts, but loading an STL file in the GUI does
-not work there yet ([macOS steps and known errors](docs/getting-started/installation.md#macos)).
+SciPy and PyTorch from conda-forge): the test suite passes (the GPU and PARDISO tests skip), `main.ipynb` runs with
+SciPy's solver, and the GUI works, including loading STL files ([macOS steps and known errors](docs/getting-started/installation.md#macos)).
 
 ## Quick start: code
 ```python

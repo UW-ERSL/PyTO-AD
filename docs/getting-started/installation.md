@@ -21,8 +21,9 @@ Both need the same [requirements](#requirements). If unsure, use A.
 - **Operating system:** tested on Linux (Ubuntu, x86-64, Python 3.10.19); all results in the paper were produced
   there, and the test suite runs there. On Windows (Intel CPU) the GUI and `main.ipynb` have been run; Windows is
   not part of the release tests.
-- **macOS:** not part of the release tests. On an Apple-silicon Mac, with the installation below, `main.ipynb`
-  runs and the GUI starts, but loading an STL file in the GUI does not work there yet. See [macOS](#macos).
+- **macOS:** not part of the release tests. On an Apple-silicon Mac, with the installation below, the test suite
+  passes (the GPU and PARDISO tests skip), `main.ipynb` runs with SciPy's solver, and the GUI works, including
+  loading STL files. See [macOS](#macos).
   PARDISO is not available on macOS (see [Linear solvers](#linear-solvers)).
 - **Pinned versions:** `requirements-lock.txt` lists the exact package versions of the tested environment
   (`pip install -r requirements-lock.txt`). With newer `pyvista` releases the voxel meshes differ slightly from the
@@ -97,8 +98,9 @@ What you get and what you don't:
 The right-hand column reads its STL files from `Models/` in the repository, which the package does not include.
 
 ## macOS
-**Status: not part of the release tests.** On an Apple-silicon Mac, with the steps below, `main.ipynb` runs (with
-SciPy's solver) and the GUI (`pyto-gui`) starts, but loading an STL file in the GUI does not work there yet.
+**Status: not part of the release tests.** On an Apple-silicon Mac, with the steps below, the test suite passes (the
+GPU and PARDISO tests skip), `main.ipynb` runs with SciPy's solver, and the GUI (`pyto-gui`) works, including
+loading STL files.
 
 **zsh, the macOS shell, does not treat `#` as a comment in pasted commands,** so the comments in these guides become
 arguments (`grep: #: No such file or directory`). Run `setopt interactivecomments` once per terminal, or add it to
