@@ -13,6 +13,8 @@ from dataclasses import dataclass, field
 import sys
 import numpy as np
 
+import pyto.core.units as units
+
 from pyto.autodiff.qoi.responses import RESPONSES, available_responses
 from pyto.topopt.common import GRADIENT_METHOD, gradient_method
 from pyto.topopt.capabilities import (cost_estimate, gradient_source, manual_gradient_support,
@@ -152,12 +154,14 @@ def display_objective(spec: OptimizationSpec, history_values) -> list:
     return [sign * float(np.ravel(v)[0]) for v in history_values]
 
 
-def final_design_summary(fe_solver, physics: str, threshold: float = 0.5) -> dict:
+def final_design_summary(fe_solver, physics: str, threshold: float = 0.5, unit_system: str = "MKS",
+                         temperature_unit: str = "Kelvin") -> dict:
     """Evaluate the optimized design: stresses/temperatures on the solid region (density > threshold).
 
     Uses the solver's last solve (the final design), runs postprocess() for the stresses, and returns
     {'solid_fraction', 'max_displacement', 'max_von_mises', 'yield_ratio', 'max_temperature',
-     'element_temperature', 'lines'} (entries that do not apply to the physics are None)."""
+     'element_temperature', 'lines'} (entries that do not apply to the physics are None). The values are SI;
+    the lines show them in unit_system and temperature_unit (pyto.core.units)."""
     import torch
     mesh = fe_solver.mesh
     density = np.asarray(mesh.elemPseudoDensity)
@@ -176,15 +180,17 @@ def final_design_summary(fe_solver, physics: str, threshold: float = 0.5) -> dic
         out["max_von_mises"] = float(np.asarray(fe_solver.vonMisesStress)[solid].max())
         ys = float(getattr(fe_solver.mat_prop, "yield_strength", 0) or 0)
         out["yield_ratio"] = out["max_von_mises"] / ys if ys > 0 else None
-        lines.append(f"Max displacement (solid region): {out['max_displacement']:.4g} m")
-        lines.append(f"Max von Mises stress (solid region): {out['max_von_mises']:.4g} Pa"
+        (lf, lu), (sf, su) = units.UNITS["length"][unit_system], units.UNITS["stress"][unit_system]
+        lines.append(f"Max displacement (solid region): {lf * out['max_displacement']:.4g} {lu}")
+        lines.append(f"Max von Mises stress (solid region): {sf * out['max_von_mises']:.4g} {su}"
                      + (f" = {out['yield_ratio']:.2f} x yield strength" if out["yield_ratio"] is not None else ""))
     if physics in ("thermal", "thermo-structural"):
         T = fe_solver.temperature if physics == "thermo-structural" else fe_solver.sol
         T = T.detach().cpu().numpy() if isinstance(T, torch.Tensor) else np.asarray(T)
         out["element_temperature"] = T[mesh.elemArray[:, :8]].mean(axis=1)
         out["max_temperature"] = float(T[solid_nodes].max())
-        lines.append(f"Max temperature (solid region): {out['max_temperature']:.4g}")
+        lines.append(f"Max temperature (solid region): {units.from_kelvin(out['max_temperature'], temperature_unit):.6g} "
+                     f"{units.TEMPERATURES[temperature_unit][2]}")
     out["lines"] = lines
     return out
 

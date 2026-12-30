@@ -5,7 +5,7 @@ This page explains saving and loading GUI work as project files. It is for GUI u
 ## Save and load
 Open **Projects** in the sidebar:
 - **Save Project** writes a `.pyto` file. The default name is the STL's name, next to it.
-- **Load Project** opens a `.pyto` file and restores the setup; each window's sidebar icon is updated.
+- **Load Project** opens a `.pyto` file and restores the setup; the sidebar shows the restored steps as done.
 
 Examples: `Models/Cantilever/CantileverMidLoad.pyto` and others in `Models/`.
 
@@ -16,10 +16,11 @@ A `.pyto` file is JSON:
 |---|---|
 | `version` | project format version |
 | `stl_file_path` | the STL, **relative** to the project file where possible; keep them together when you move them |
+| `stl_unit` | the length unit the STL is read in: `m` (the default, for older projects), `mm` or `in` |
 | `settings` | unit system, temperature and angle units |
 | `material_data` | material properties (SI) and the chosen name |
 | `structuralBC`, `thermalBC` | loads and supports: the picked STL triangles, picked node positions, box regions and their values |
-| `body_force` | the acceleration, if any |
+| `body_force` | the whole-body acceleration in m/s² (X, Y, Z), if any |
 | `topopt_options` | TopOpt Options (symmetry, extrusion, cyclic symmetry, keep fixed faces) |
 | `optimization` | the formulation from TopOpt Execute, as an `OptimizationSpec` (objective, constraints, method, gradient, filter, Heaviside) |
 | `analysis_settings` | element count and solver |
@@ -34,7 +35,7 @@ python -m pyto.agent.project project.pyto [--output DIR]
 ```
 This meshes the part, solves the full design, and runs the topology optimization if the project has an `optimization` entry (MMA only). It writes `results.json` to `DIR` (default: `results/` next to the project): units, mesh size, the linear solver that ran (`solver`: SciPy's `SPSOLVE` where PARDISO isn't installed, e.g. on macOS), the number of nodes in each selection, and the analysis maxima. For an optimization it also holds the success flag, message and stop reason, the formulation with the aggregate (mean or p-norm) of each displacement or temperature, and the objective, volume fraction and each constraint (with its limit) for both the last iterate (grey) and the final (0/1) design, and with a `MaxStress()` or `StressFailureFactor()` constraint the true peak stress against its limit (`stress_peak`). The final density is written to `design.vtu`, per element (and averaged to the nodes); `evaluate` and `export` read it. Python-function formulations are refused. Thermo-structural optimization isn't available here yet.
 
-**Units.** Every value is SI: m, N, Pa, kg/m³, K, W, m/s². STL coordinates are read as metres. `settings.unit_system` only changes what the GUI displays (and the area unit of a heat flux, as in the GUI). Temperatures are used as typed, in `settings.temperature_unit` (kelvin by default), and `results.json` reports them in that unit. The optional key `"units": "SI"` states this; any other value is an error.
+**Units.** Every value is SI (m, N, Pa, kg/m³, K, W, m/s²), except three that are saved as the GUI shows them: the STL is read in `stl_unit` (metres by default), fixed temperatures are in `settings.temperature_unit` (kelvin by default), and a heat flux is in W per square length unit of `settings.unit_system`. The results are SI, with temperatures in kelvin; `design.vtu` is in metres and `design.stl` in the STL's unit. The optional key `"units": "SI"` states this; any other value is an error.
 
 A project can also be written by hand, without an STL:
 

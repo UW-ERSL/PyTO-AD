@@ -11,10 +11,10 @@ python run_gui.py
 ```
 If the Python you use lacks PyTO's packages, the launcher restarts itself in the `pyto-ad` conda environment. See [Installation](installation.md).
 
-The window has a **sidebar** of steps on the left and a **3D view** on the right. Work down the sidebar from top to bottom. A step's icon turns into a check mark when it's done, and steps that need earlier ones stay disabled until then.
+The window has a **sidebar** of steps on the right and a **3D view** on the left. Work down the sidebar from top to bottom: the highlighted step is the next one, with what to do under its name. A green check marks a step that is done, and steps that need earlier ones stay disabled until then. The bar above the 3D view shows the part, its size and material, and the state of the optimization.
 
 ## Steps
-1. **Units.** Choose the unit system used for display and input (SI by default). Optimization limits are always entered in SI units; see [Expressions](../code/expressions.md).
+1. **Units.** Choose the unit system used for display and input (SI by default). The STL is read in its length unit (m, mm or inches), so choose it before loading the part. Optimization limits are always entered in SI units; see [Expressions](../code/expressions.md).
 2. **Geometry.** Click **Load STL Geometry** and open `Models/Cantilever/Cantilever.STL`. The part appears in the 3D view.
 3. **Material.** Pick **Steel** and click **Apply**.
 4. **Structural Loads**, the support:

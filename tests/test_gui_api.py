@@ -77,7 +77,7 @@ def test_multibody_stl_with_open_edges_meshes_and_empty_mesh_raises(capsys):
 
 
 def test_gui_body_force_reaches_the_solver_input():
-    # The Body force window stores accelerations (m/s^2) in parent.body_force; they used to never reach a solver.
+    # The whole-body Acceleration (Structural Loads) stores m/s^2 in parent.body_force; it reaches the solver here.
     # They must become the same element forces the benchmarks use (GravityPlate: rho * g * element volume).
     import numpy as np
     from types import SimpleNamespace
@@ -91,7 +91,7 @@ def test_gui_body_force_reaches_the_solver_input():
     from pyto.gui.PyTOGUI import gui_elem_body_force
     window = SimpleNamespace(body_force={"X": 0.0, "Y": -9.81, "Z": 0.0})
     assert np.allclose(gui_elem_body_force(window, mesh, mat), ref_force)
-    assert gui_elem_body_force(SimpleNamespace(), mesh, mat) is None      # Body force window never opened
+    assert gui_elem_body_force(SimpleNamespace(), mesh, mat) is None      # no acceleration applied
 
 
 def test_run_gui_launcher_check():

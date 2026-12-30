@@ -25,8 +25,10 @@ def window_parent():
     cen = mesher.stlGeom.mesh.vectors.mean(axis=1)
     x0 = [int(i) for i in np.where(np.abs(cen[:, 0] - cen[:, 0].min()) < 1e-9)[0]]
     x1 = [int(i) for i in np.where(np.abs(cen[:, 0] - cen[:, 0].max()) < 1e-9)[0]]
+    import pyto.gui.PyTOGUI as G
     parent = QtWidgets.QWidget()
     parent.message_text = QtWidgets.QTextEdit()
+    parent.settings = G.Settings()
     parent.fe_solver, parent.hex_mesh, parent.stl_geom = None, mesher, mesher.stlGeom
     parent.applied_material = {"properties": {"Young's Modulus": 2.1e11, "Poisson's Ratio": 0.3, "Density": 7850,
                                               "Thermal Conductivity": 50.0, "Specific Heat Capacity": 460.0,
@@ -243,6 +245,14 @@ def test_analysis_window_initial_design_results(window_parent, tmp_path):
         for field in ("Deformation", "Von Mises stress"):
             assert G.show_result_field(parent, "initial", field) is None and parent.plotter.actors
         assert "Thermal Analysis" in G.show_result_field(parent, "initial", "Temperature")
+        peak = float(np.max(fe.vonMisesStress))                   # the colour bar follows the Units (here MPa)
+        parent.settings.update_settings("mmKS", "Kelvin", "Degree")
+        G.show_result_field(parent, "initial", "Von Mises stress")
+        bar = next(iter(parent.plotter.scalar_bars.values()))
+        assert bar.GetTitle() == "Von Mises stress (MPa)"
+        assert bar.GetLookupTable().GetRange()[1] == pytest.approx(peak * 1e-6, rel=1e-9)
+        assert float(np.max(fe.vonMisesStress)) == peak           # the solver's own values stay SI
+        parent.settings.update_settings("MKS", "Kelvin", "Degree")
 
         # Thermo-Structural Analysis button -> coupled analysis, temperature of the initial design available
         assert w.thermostructural_button.text() == "Thermo-Structural Analysis"
@@ -316,26 +326,28 @@ def test_topology_every_iteration_option(window_parent):
         updates = counts["MMA"]
         assert len(updates) == len(J) - 1 and all(n > 0 for n, _ in updates)   # one per iteration (not the final eval)
         assert [it for _, it in updates] == list(range(len(updates)))
-        # the main view shows the last drawn design: a mesh with cell data 'density', and the iteration label
-        # (the mapper's pyvista dataset: from pyvista 0.49 the VTK mapper reads it through a pipeline, and
-        # GetMapper().GetInput() is an empty grid)
+        # the main view shows the last drawn design: a mesh with cell data 'density' (the iteration is in the info
+        # bar above the view; the mapper's pyvista dataset: from pyvista 0.49 the VTK mapper reads it through a
+        # pipeline, and GetMapper().GetInput() is an empty grid)
         meshes = [a.mapper.dataset for a in parent.plotter.actors.values()
                   if getattr(getattr(a, "mapper", None), "dataset", None) is not None]
         assert any("density" in m.cell_data and m.n_cells == updates[-1][0] for m in meshes)
-        assert any(type(a).__name__.endswith(("TextActor", "CornerAnnotation", "Text"))
-                   for a in parent.plotter.actors.values())
     finally:
         parent.plotter.close()
 
 
 def test_heat_flux_is_multiplied_by_the_face_area(window_parent):
-    """GUI 'Heat Flux' (W per display area) must give the heat of 'Total Heat' = flux x face area, in any unit system."""
+    """GUI 'Heat Flux' (stored in W/m^2, typed per display area) must give the heat of 'Total Heat' = flux x face
+    area, in any unit system."""
     import pyto.gui.PyTOGUI as G
     app, parent = window_parent
     x0, x1 = parent.faces
     area = float(np.sum(np.asarray(parent.stl_geom.tri_areas)[x1]))          # m^2 (STL read as metres)
     assert G.heat_flux_total(2.0, [0.5, 0.25]) == 1.5
     assert G.heat_flux_total(2.0, [1e-6], length_units_per_m=1000.0) == pytest.approx(2.0)   # 2 W/mm^2 on 1 mm^2
+    mm = G.Settings()
+    mm.update_settings("mmKS", "Kelvin", "Degree")
+    assert mm.si("heat_flux", 2.0) == pytest.approx(2e6) and mm.display("heat_flux", 2e6) == pytest.approx(2.0)
 
     def thermal_force(loads, unit_system=None):
         parent.constraint_data, parent.force_data = [], []
@@ -357,7 +369,7 @@ def test_heat_flux_is_multiplied_by_the_face_area(window_parent):
 
     total = thermal_force({"total_heat_sources": [{"triangles": x1, "total_heat": 50.0}]})
     flux_si = thermal_force({"heat_sources": [{"triangles": x1, "heat_flux": 50.0 / area}]}, "MKS")
-    flux_mm = thermal_force({"heat_sources": [{"triangles": x1, "heat_flux": 50.0 / area / 1e6}]}, "mmKS")
+    flux_mm = thermal_force({"heat_sources": [{"triangles": x1, "heat_flux": 50.0 / area}]}, "mmKS")
     assert total.sum() == pytest.approx(50.0)
     np.testing.assert_allclose(flux_si, total, rtol=1e-12)
     np.testing.assert_allclose(flux_mm, total, rtol=1e-9)

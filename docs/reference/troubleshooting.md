@@ -17,7 +17,7 @@ This page lists common problems and error messages, with their cause and fix. Se
 | Symptom / message | Cause | Fix |
 |---|---|---|
 | `BC is under-constrained: at least one rigid-body mode ... is left free` | supports don't stop the part moving or rotating in the direction of a load | add supports; e.g. fix z on a flat 2.5D model, or add a second support point |
-| `For a structural optimization, please apply: supports ...; a load ...` (GUI) | supports or loads missing for the physics | apply them in **Structural Loads** / **Thermal Loads** / **Body force** |
+| `For a structural optimization, please apply: supports ...; a load ...` (GUI) | supports or loads missing for the physics | apply them in **Structural Loads** (gravity: Selection **Whole body**) / **Thermal Loads** |
 | missing elements or holes after **Generate Mesh** | the STL isn't watertight, or walls are thinner than an element | repair the STL; use more elements |
 | a load or support has no effect | the selected nodes don't lie on the mesh (e.g. a coordinate window narrower than half an element) | widen the window; check `len(nodes)`; draw with `plot_mesh(plot_bc=True)` |
 | thermal temperatures of 1e8 and up | heat input on nodes that became void | put heat sources only where material will stay ([Thermal problems](../code/thermal-and-thermostructural.md#thermal-problems)) |

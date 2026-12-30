@@ -5,15 +5,20 @@ This page introduces the PyTO desktop application: its layout, the order of work
 Start it with `python run_gui.py` from the repository folder; see [Installation](../getting-started/installation.md).
 
 ## Layout
-- **Sidebar (right):** the steps, top to bottom. Each has an icon:
+- **Sidebar (right):** the steps, top to bottom, in five sections: Set up, Loads, Analysis, Optimization and Tools. Each step has a badge:
 
-  | Icon | Meaning |
+  | Badge | Meaning |
   |---|---|
-  | arrow | next to do |
-  | check mark | done |
-  | cross | waiting for an earlier step |
+  | green check | done; the tag at the right says what (the unit system, the material, the load sets, the elements, the iterations) |
+  | blue arrow | ready to do. The first one is highlighted, with what to do under its name |
+  | red ! | started but not complete: structural loads need a support, and a force or an acceleration |
+  | blue arc | the optimization is running, with the iteration under its name |
+  | amber dash | the optimized design is out of date: the material, the loads, the mesh or the TopOpt Options changed after the run. Run TopOpt Execute again |
+  | hollow circle | optional (thermal loads next to structural ones); grey: not ready yet |
+  | circle with a dash | not used (thermal loads once the structural loads are complete, or the other way round) |
 
-  Steps stay disabled (grey) until what they need exists: Material needs a geometry, loads need a material, and so on. Hover over a disabled step to see what it needs.
+  The Loads header says when the loads are done, or what they still need. Steps stay disabled (grey) until what they need exists: Material needs a geometry, loads need a material, and so on. Hover over a disabled step to see what it needs.
+- **Info bar** (above the 3D view): the part's file, size, volume and material, in the Units. At the right, the optimization: the iteration during a run; then why it stopped and after how many iterations (green: the constraints are met; red: not met); or that the result is out of date. **Display Options → Show text** hides the bar.
 - **3D view (left):** the part, the loads and supports, the mesh, and results. Rotate with the left mouse button, pan with the middle one, zoom with the wheel.
 - **Message area:** progress and results of every action. Drag the bar above it to make it taller. The window size and this height are kept for the next session.
 - **Status bar:** the PyTO-AD version. **Help** gives the version and links to this guide and the source.
@@ -28,14 +33,13 @@ Closing the window asks first while an optimization runs, or when the part has c
 | **Units** | Units | unit system (MKS, mmKS, IPS), temperature (Kelvin, Celsius, Fahrenheit), angle | [Geometry and materials](geometry-and-materials.md) |
 | **Geometry** | Geometry | load an STL (or get one from SolidWorks) | [Geometry and materials](geometry-and-materials.md) |
 | **Material** | Material | choose or define the material | [Geometry and materials](geometry-and-materials.md) |
-| **Structural Loads** | Structural Loads | forces, torques and supports on faces or nodes | [Loads and supports](loads-and-supports.md) |
+| **Structural Loads** | Structural Loads | forces, torques and supports on faces or nodes; gravity on the whole body | [Loads and supports](loads-and-supports.md) |
 | **Thermal Loads** | Thermal Loads | temperatures, heat flux, total heat | [Loads and supports](loads-and-supports.md#thermal-loads) |
-| **Body force** | Body Force | gravity or another acceleration | [Loads and supports](loads-and-supports.md#body-force) |
-| **Display Options** | Display Options | what the 3D view shows; save an image; animate | – |
 | **Analysis** | Analysis | mesh, solver, analyses, results of the initial or optimized design | [Analysis](analysis.md) |
 | **TopOpt Options** | TopOpt Options | symmetry, extrusion, cyclic symmetry, keep fixed faces | [Manufacturing options](manufacturing-options.md) |
 | **TopOpt Execute** | TopOpt Execute | objective, constraints, method, gradient; validate; optimize | [Optimization setup](optimization-setup.md) |
 | **TopOpt Postprocess** | TopOpt Postprocess | smooth STL of the result; tetrahedral mesh | [Export](../postprocessing/export.md) |
+| **Display Options** | Display Options | what the 3D view shows; save an image; animate | – |
 | **Projects** | Projects | save and load everything | [Projects](projects.md) |
 | **Help** | – | version and links to this guide and the source | – |
 

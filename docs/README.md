@@ -33,7 +33,7 @@ New here? Start with **[Installation](getting-started/installation.md)**, then t
 |---|---|
 | [Overview](gui/overview.md) | The main window and the order of work |
 | [Geometry and materials](gui/geometry-and-materials.md) | Load an STL, choose a material, units |
-| [Loads and supports](gui/loads-and-supports.md) | Pick faces or nodes, box select, torque, body force, thermal loads |
+| [Loads and supports](gui/loads-and-supports.md) | Pick faces or nodes, box select, torque, gravity, thermal loads |
 | [Analysis](gui/analysis.md) | Mesh, analyse, and look at deformation, stress and temperature |
 | [Optimization setup](gui/optimization-setup.md) | Objective, constraints, method, gradient; validate and run |
 | [Manufacturing options](gui/manufacturing-options.md) | Symmetry, cyclic symmetry, extrusion, keep-solid |

@@ -3,7 +3,7 @@
 This page covers the first three sidebar steps: units, geometry and material. It is for GUI users starting a new model.
 
 ## Units
-**Units** sets how values are **displayed and entered** in the loads, material and results windows.
+**Units** sets the units that values are **entered and shown** in: the loads, the material, the labels in the 3D view, the messages and the colour bars of the results. Inside, every value is kept in SI, so changing Units later changes only what is shown.
 
 | Setting | Options |
 |---|---|
@@ -11,9 +11,11 @@ This page covers the first three sidebar steps: units, geometry and material. It
 | **Temperature Unit** | Kelvin, Celsius, Fahrenheit |
 | **Angle Unit** | Degree, Radian |
 
-Two exceptions:
-- **STL files are read as metres.** Scale the STL in your CAD tool if it was exported in mm.
+- **An STL is read in the length unit of Units** (m, mm or inches) when it is loaded, so choose the unit system first. The message area says which unit was used, and the part's size is shown in the bar above the 3D view. A project remembers the unit its STL was read in.
+- **Material:** in mmKS, the density is in kg/mm³ and the conductivity in W/(mm·K); in IPS, they are in lb/in³ and W/(in·K). The thermal expansion is in 1/K in every system.
+- **Torque** is in N·m, N·mm or lbf·in; **Heat Flux** in W/m², W/mm² or W/in².
 - **Bounds in TopOpt Execute** (constraints, formulas) are **always SI**, whatever the unit system; the window says so.
+- **Files:** the optimized design (VTU) is in metres; the recovered STL (TopOpt Postprocess) is in the unit of the loaded STL.
 
 ## Geometry
 **Load STL Geometry** opens an STL file and shows it. Examples are in `Models/`, one folder per part. The file dialogs start in the folder you used last.

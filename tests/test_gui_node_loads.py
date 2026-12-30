@@ -373,7 +373,7 @@ def test_topopt_prerequisites_by_physics():
     assert P("structural", True, True, False, False) == []
     assert P("structural", True, False, True, False) == []                  # body force is a load
     assert P("structural", False, True, False, False) == ["supports (Fixed XYZ/X/Y/Z on faces or nodes)"]
-    assert P("structural", True, False, False, False) == ["a load (force, torque or body force)"]
+    assert P("structural", True, False, False, False) == ["a load (force, torque or acceleration)"]
     assert P("thermal", False, False, False, True) == []
     assert P("thermo-structural", True, False, False, True) == []           # thermal expansion alone is a load
     assert P("thermo-structural", False, False, False, True) == ["supports (Fixed XYZ/X/Y/Z on faces or nodes)"]

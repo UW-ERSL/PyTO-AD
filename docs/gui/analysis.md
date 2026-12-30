@@ -27,8 +27,8 @@ This page covers the **Analysis** window: meshing, solver choice, the three anal
 | Button | Solves | Needs |
 |---|---|---|
 | **Thermal Analysis** | temperature | thermal loads (a fixed temperature somewhere) |
-| **Structural Analysis** | displacement and stress | supports and structural loads (and/or body force) |
-| **Thermo-Structural Analysis** | temperature, then displacement and stress including thermal expansion | both; **Zero-strain T** = the stress-free temperature, in the thermal loads' unit |
+| **Structural Analysis** | displacement and stress | supports and structural loads (forces and/or a whole-body acceleration) |
+| **Thermo-Structural Analysis** | temperature, then displacement and stress including thermal expansion | both; **Zero-strain T** = the stress-free temperature, in the temperature unit of Units |
 
 All three analyse the **full design** (every element solid). The message area reports maximum values.
 

@@ -1,5 +1,5 @@
-"""Deleting applied boundary conditions in the GUI (Applied lists of the Structural / Thermal Loads windows, Clear in
-the Body force window): data, picked faces, 3D actors, selection names, workflow flags and the project file."""
+"""Deleting applied boundary conditions in the GUI (Applied lists of the Structural / Thermal Loads windows, including
+the whole-body acceleration): data, picked faces, 3D actors, selection names, workflow flags and the project file."""
 import contextlib
 import io
 import json
@@ -32,11 +32,8 @@ def gui():
                             name="stl_geometry")
     parent.settings = G.Settings()
     parent.stl_geom, parent.hex_mesh = stl, None
-    parent.icons = {}
-    parent.set_sidebar_icon = lambda name, icon: parent.icons.__setitem__(name, icon)
-    for name in ("update_LivVar", "set_nested_value", "handle_state_change", "handle_geometry_loaded",
-                 "handle_material_defined", "handle_topopt_options_defined", "handle_structural_loads_change",
-                 "handle_thermal_loads_applied", "update_workflow_step", "get_button_name_for_step",
+    parent.refresh_sidebar = lambda: None
+    for name in ("update_LivVar", "set_nested_value", "handle_state_change", "missing_requirement",
                  "refresh_loads_state", "update_highlights", "remove_highlight_actor", "get_highlight_ids",
                  "create_highlight_mesh", "add_highlight_mesh", "restore_camera_and_render", "show_candidate_nodes",
                  "node_selection_preview", "update_point_markers"):
@@ -85,7 +82,7 @@ def test_delete_structural_loads(gui, monkeypatch, tmp_path):
     rows = [w.applied_list.item(i).text() for i in range(w.applied_list.count())]
     assert [r.split(":")[0] for r in rows] == ["Support1", "Load1", "Load2", "Load3"]
     assert "Fixed XYZ" in rows[0] and "Torque" in rows[3]
-    assert parent.LivVar["structural_loads"]["applied"] and parent.icons["Structural Loads"] == "check"
+    assert parent.LivVar["structural_loads"]["applied"]
     assert len(parent.force_actors) == 4 and len(parent.torque_actors) == 3     # arrows + labels; arc, tip, label
     first_force = list(parent.force_actors[:2])
 
@@ -114,7 +111,7 @@ def test_delete_structural_loads(gui, monkeypatch, tmp_path):
     assert parent.constraint_data == [] and parent.constrained_triangles == set() and parent.constraint_actors == []
     assert not parent.LivVar["structural_loads"]["fixed_constraints"]
     assert not parent.LivVar["structural_loads"]["applied"]
-    assert parent.icons["Structural Loads"] == "arrow" and parent.icons["Analysis"] == "cross"
+    assert parent.missing_requirement({"requires": "loads_applied"})       # Analysis is locked again
 
     # Delete all (confirmed)
     monkeypatch.setattr(G.QtWidgets.QMessageBox, "question", staticmethod(lambda *a, **k: G.QtWidgets.QMessageBox.Yes))
@@ -153,18 +150,50 @@ def test_delete_thermal_loads(gui, monkeypatch):
     monkeypatch.setattr(G.QtWidgets.QMessageBox, "question", staticmethod(lambda *a, **k: G.QtWidgets.QMessageBox.Yes))
     _button(w, "Delete all").click()
     assert not any(w.thermal_loads.values()) and w.applied_list.count() == 0
-    assert not parent.LivVar["thermal_loads"]["applied"] and parent.icons["Thermal Loads"] == "arrow"
-    assert parent.icons["Analysis"] == "cross"
+    assert not parent.LivVar["thermal_loads"]["applied"]
+    assert parent.missing_requirement({"requires": "loads_applied"})       # Analysis is locked again
 
 
-def test_clear_body_force(gui):
+def test_whole_body_acceleration(gui):
+    """Whole body selection: Acceleration is its only load type; it is entered in the current units and kept in
+    m/s^2; a support plus the acceleration completes the structural loads (no force needed); it is deleted from the
+    Applied list like any load."""
     app, G, parent, faces = gui
-    del parent.body_force                                  # as in the main window: created by the window
-    w = G.BodyForceWindow(parent)
-    w.x_edit.setText("0"), w.y_edit.setText("-9.81"), w.z_edit.setText("0")
-    w.apply_body_force()
-    assert "body_force_arrow" in parent.plotter.actors
-    w = G.BodyForceWindow(parent)
-    _button(w, "Clear").click()
+    del parent.body_force                                  # as in the main window: set when first applied
+    w = G.StructuralLoadsWindow(parent)
+    types_offered = lambda: [w.load_type.itemText(i) for i in range(w.load_type.count())]
+    assert "Acceleration" not in types_offered()
+    w.selection_combo.setCurrentText("Whole body")
+    assert types_offered() == ["Acceleration"]
+    assert not w.acceleration_group.isHidden() and w.force_group.isHidden()
+    w.acceleration_spinboxes["Y"].setValue(-9.81)
+    w.on_apply_clicked()
+    assert parent.body_force == {"X": 0.0, "Y": -9.81, "Z": 0.0} and "body_force_arrow" in parent.plotter.actors
+    assert w.applied_list.item(w.applied_list.count() - 1).text() == "Acceleration: whole body, 9.81 m/s² in -Y"
+    assert not parent.LivVar["structural_loads"]["applied"]               # no support yet
+
+    w.selection_combo.setCurrentText("Facet")
+    assert "Acceleration" not in types_offered() and "Force" in types_offered()
+    _apply(w, "Fixed XYZ", faces["x0"])
+    assert parent.LivVar["structural_loads"]["applied"]                   # a support and an acceleration
+
+    # the units follow the Units setting (mm/s^2, in/s^2); the stored value stays in m/s^2
+    parent.settings.update_settings("mmKS", "Kelvin", "Degree")
+    w.update_units()
+    assert w.acceleration_spinboxes["Y"].value() == pytest.approx(-9810.0)
+    assert w.applied_list.item(w.applied_list.count() - 1).text() == "Acceleration: whole body, 9810 mm/s² in -Y"
+    w.selection_combo.setCurrentText("Whole body")
+    w.acceleration_spinboxes["Y"].setValue(-1000.0)
+    w.on_apply_clicked()
+    assert parent.body_force["Y"] == pytest.approx(-1.0)
+    parent.settings.update_settings("IPS", "Kelvin", "Degree")
+    w.update_units()
+    assert w.acceleration_spinboxes["Y"].suffix() == " in/s²"
+    assert w.acceleration_spinboxes["Y"].value() == pytest.approx(-1 / 0.0254)         # the -1 m/s² just applied
+
+    last = w.applied_list.item(w.applied_list.count() - 1)
+    last.setSelected(True)
+    _button(w, "Delete selected").click()
     assert parent.body_force == {"X": 0.0, "Y": 0.0, "Z": 0.0} and parent.body_force_actors == []
     assert "body_force_arrow" not in parent.plotter.actors and "body_force_label" not in parent.plotter.actors
+    assert not parent.LivVar["structural_loads"]["applied"]               # the support alone is not enough

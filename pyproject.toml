@@ -32,7 +32,7 @@ where = ["src"]
 include = ["pyto*"]
 
 [tool.setuptools.package-data]
-"pyto.gui" = ["*.png"]                # GUI icons
+"pyto.gui" = ["*.png"]                # app icon and logo
 
 # The benchmark problems read their STL files from Models/ in the repository, next to src/: use an editable install
 # (pip install -e .) inside a checkout to run them; a plain `pip install .` provides the library.

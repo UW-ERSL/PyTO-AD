@@ -39,7 +39,7 @@ The project stores loads as picks on the STL: triangle indices, node positions, 
 | Material window | `mat_lib.create_material_with_defaults(name, youngs_modulus=..., ...)` with the SI values from `project["material_data"]` |
 | Analysis → Solver Type | `solver=Solvers.PARDISO` (or `SPSOLVE`) |
 | Analysis → #Elements | `nElemsDesired=` |
-| Body force | `elem_body_force` ([A problem from scratch](../code/problem-from-scratch.md#3-supports-and-loads)) |
+| Structural Loads → Whole body → Acceleration | `elem_body_force` ([A problem from scratch](../code/problem-from-scratch.md#3-supports-and-loads)) |
 | TopOpt Options | `spec.manufacturing` (already in the saved spec) |
 | Method tab | `spec.method`, `spec.regularization` (already in the saved spec) |
 | Optimize | `topopt_mma(fe, to_params, maxMMAIterations=spec.method.max_iterations, move_limit=spec.method.move_limit, binarize_topology=False)`; the GUI doesn't binarize |

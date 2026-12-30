@@ -8,12 +8,12 @@ import pyvista as pv
 import numpy as np
 import json
 from collections import defaultdict
-from PyQt5 import QtWidgets, QtCore
-from PyQt5.QtCore import QSize
+from PyQt5 import QtWidgets, QtCore, QtGui
 from PyQt5.QtGui import QIcon, QPixmap, QValidator
 from pyvistaqt import QtInteractor
 from PyQt5.QtCore import pyqtSignal, QObject
 from pyto.io.stl_reader import STLGeom
+import pyto.core.units as units
 
 import pyto.core.bc as bound_cond
 import pyto.core.mat_lib as mat_lib
@@ -111,7 +111,7 @@ def topopt_load_problems(physics, has_supports, has_forces, has_body_force, has_
     if physics in ("structural", "thermo-structural") and not has_supports:
         missing.append("supports (Fixed XYZ/X/Y/Z on faces or nodes)")
     if physics == "structural" and not (has_forces or has_body_force):
-        missing.append("a load (force, torque or body force)")
+        missing.append("a load (force, torque or acceleration)")
     if physics in ("thermal", "thermo-structural") and not has_thermal:
         missing.append("thermal loads")
     return missing
@@ -157,16 +157,39 @@ def snap_to_triangle_vertex(stl_geom, cell_id, picked_point):
 
 
 def gui_elem_body_force(main_window, mesh, mat_prop):
-    """Element body force from the Body force window (accelerations in m/s^2), or None if none is set.
-
-    The Body force window used to store and draw the acceleration without it ever reaching a solver.
-    """
+    """Element body force from the whole-body Acceleration of Structural Loads (m/s^2), or None if none is set."""
     bf = getattr(main_window, "body_force", None) or {}
     return bound_cond.elem_body_force_from_acceleration(
         mesh, mat_prop.mass_density, [bf.get("X", 0.0), bf.get("Y", 0.0), bf.get("Z", 0.0)])
 
 
 TOPOPT_FIELDS = ("Density", "Deformation", "Von Mises stress", "Temperature")
+FIELD_UNITS = {"Deformation": "length", "Von Mises stress": "stress"}
+
+
+def field_in_units(main_window, field):
+    """Show the result field just drawn in the main view (SI, by the solvers' plot functions) in the Units: its
+    values, colour range and colour bar title."""
+    s, plotter = main_window.settings, main_window.plotter
+    if field == "Temperature":
+        (scale, offset, _), unit = units.TEMPERATURES[s.temperature_unit], s.get_temperature_unit_symbol()
+    else:
+        scale, offset, unit = s.display(FIELD_UNITS[field], 1.0), 0.0, s.unit(FIELD_UNITS[field])
+    done = set()
+    for actor in plotter.actors.values():
+        mapper = getattr(actor, "mapper", None)
+        data = getattr(mapper, "dataset", None)
+        if data is None or not mapper.GetScalarVisibility() or id(data) in done:
+            continue
+        done.add(id(data))
+        for arrays in (data.point_data, data.cell_data):
+            if mapper.array_name in arrays:          # a new array: the solver's own stays SI
+                arrays[mapper.array_name] = np.asarray(arrays[mapper.array_name]) * scale + offset
+        lo, hi = mapper.scalar_range
+        mapper.scalar_range = (lo * scale + offset, hi * scale + offset)
+    for bar in plotter.scalar_bars.values():
+        bar.SetTitle(f"{field} ({unit})")
+    plotter.render()
 
 
 def topopt_fields_available(results):
@@ -192,8 +215,7 @@ def show_topopt_field(main_window, field):
         fe_solver.mesh.elemPseudoDensity = np.asarray(results["density"]).copy()
     plotter = main_window.plotter
     for name in list(plotter.actors.keys()):
-        if name != "geometry_info":
-            plotter.remove_actor(name, reset_camera=False)
+        plotter.remove_actor(name, reset_camera=False)
     for name in list(getattr(plotter, "scalar_bars", {}).keys()):
         plotter.remove_scalar_bar(name)
     if field == "Density":
@@ -211,6 +233,8 @@ def show_topopt_field(main_window, field):
             return "Temperature of the final design was not evaluated."
         thermal = fe_solver.thermal_fea if physics == "thermo-structural" else fe_solver
         thermal.plot_elem_field(elem_T, title="Temperature", plotter=plotter)
+    if field != "Density":
+        field_in_units(main_window, field)
     plotter.render()
     return None
 
@@ -243,8 +267,7 @@ def show_result_field(main_window, design, field):
                 }.get(field, "Run Structural Analysis first.")
     plotter = main_window.plotter
     for name in list(plotter.actors.keys()):
-        if name != "geometry_info":
-            plotter.remove_actor(name, reset_camera=False)
+        plotter.remove_actor(name, reset_camera=False)
     for name in list(getattr(plotter, "scalar_bars", {}).keys()):
         plotter.remove_scalar_bar(name)
     solver = main_window.thermal_fe_solver if field == "Temperature" else main_window.fe_solver
@@ -255,6 +278,7 @@ def show_result_field(main_window, design, field):
         solver.plot_vonMisesStress(plotter=plotter)
     else:
         solver.plot_temperature(plotter=plotter)
+    field_in_units(main_window, field)
     plotter.render()
     return None
 
@@ -289,59 +313,203 @@ def _show_field_or_warn(dialog, field):
         QtWidgets.QMessageBox.information(dialog, "Optimized design", msg)
 
 
+# Sidebar step states (MainWindow.sidebar_states): the badge colour, and the colour of the tag and subtitle
+BADGE_COLOR = {"done": "#2E9E4F", "next": "#2F6FDE", "run": "#2F6FDE", "stale": "#E3A008", "need": "#D64541",
+               "lock": "#C9CDD2", "opt": "#AEB4BA", "unused": "#B8BDC3"}
+TEXT_COLOR = {"done": "#2E7D45", "next": "#2F6FDE", "run": "#2F6FDE", "stale": "#946B00", "need": "#C0392B",
+              "lock": "#A4A9AF", "opt": "#8A9096", "unused": "#9AA0A6"}
+CHIP_BACKGROUND = {"done": "#E7F5EC", "run": "#E8EFFD", "stale": "#FDF3D7", "need": "#FBE9E7", "opt": "#EEF0F2"}
+
+
+def _canvas(size):
+    """A transparent square pixmap, sharp on high-DPI screens, and a painter on it."""
+    dpr = QtWidgets.QApplication.instance().devicePixelRatio()
+    pixmap = QPixmap(round(size * dpr), round(size * dpr))
+    pixmap.setDevicePixelRatio(dpr)
+    pixmap.fill(QtCore.Qt.transparent)
+    painter = QtGui.QPainter(pixmap)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    return pixmap, painter
+
+
+def step_badge(state, size=18):
+    """A sidebar step's badge: a check (done), an arrow (next), an arc (run), a dash (out of date), '!' (needs
+    something), or a hollow circle (lock, optional; with a dash: not used)."""
+    pixmap, p = _canvas(size)
+    r = QtCore.QRectF(1.5, 1.5, size - 3, size - 3)
+    x, y, P = r.center().x(), r.center().y(), QtCore.QPointF
+    if state in ("lock", "opt", "unused"):
+        p.setPen(QtGui.QPen(QtGui.QColor(BADGE_COLOR[state]), 1.5))
+        p.drawEllipse(r)
+        if state == "unused":
+            p.drawLine(P(x - 3.5, y), P(x + 3.5, y))
+    elif state == "run":
+        p.setPen(QtGui.QPen(QtGui.QColor("#D6E2FA"), 2.4))
+        p.drawEllipse(r.adjusted(1, 1, -1, -1))
+        pen = QtGui.QPen(QtGui.QColor(BADGE_COLOR["run"]), 2.4)
+        pen.setCapStyle(QtCore.Qt.RoundCap)
+        p.setPen(pen)
+        p.drawArc(r.adjusted(1, 1, -1, -1), 90 * 16, -250 * 16)
+    else:
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(QtGui.QColor(BADGE_COLOR[state]))
+        p.drawEllipse(r)
+        pen = QtGui.QPen(QtCore.Qt.white, 1.9)
+        pen.setCapStyle(QtCore.Qt.RoundCap)
+        pen.setJoinStyle(QtCore.Qt.RoundJoin)
+        p.setPen(pen)
+        if state == "done":
+            p.drawPolyline(QtGui.QPolygonF([P(x - 3.8, y + 0.2), P(x - 1.1, y + 2.9), P(x + 4.0, y - 2.9)]))
+        elif state == "next":
+            p.drawLine(P(x - 4, y), P(x + 3.6, y))
+            p.drawPolyline(QtGui.QPolygonF([P(x + 0.4, y - 3.2), P(x + 3.6, y), P(x + 0.4, y + 3.2)]))
+        elif state == "stale":
+            p.drawLine(P(x - 3.6, y), P(x + 3.6, y))
+        elif state == "need":
+            p.drawLine(P(x, y - 4), P(x, y + 0.8))
+            p.drawPoint(P(x, y + 3.8))
+    p.end()
+    return pixmap
+
+
+def tool_icon(name, size=18):
+    """The grey icons of the Tools steps: an eye (Display Options), a folder (Projects), '?' (Help)."""
+    pixmap, p = _canvas(size)
+    pen = QtGui.QPen(QtGui.QColor("#7A8088"), 1.5)
+    pen.setJoinStyle(QtCore.Qt.RoundJoin)
+    p.setPen(pen)
+    if name == "Display Options":
+        path = QtGui.QPainterPath()
+        path.moveTo(2.5, 9)
+        path.quadTo(9, 2, 15.5, 9)
+        path.quadTo(9, 16, 2.5, 9)
+        p.drawPath(path)
+        p.drawEllipse(QtCore.QRectF(6.8, 6.8, 4.4, 4.4))
+    elif name == "Projects":
+        p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(*xy) for xy in
+                                       [(2.5, 4.5), (7, 4.5), (8.8, 6.3), (15.5, 6.3), (15.5, 13.5), (2.5, 13.5)]]))
+    else:
+        p.drawEllipse(QtCore.QRectF(2.5, 2.5, 13, 13))
+        font = p.font()
+        font.setPixelSize(9)
+        font.setBold(True)
+        p.setFont(font)
+        p.drawText(QtCore.QRectF(2.5, 2.5, 13, 13), QtCore.Qt.AlignCenter, "?")
+    p.end()
+    return pixmap
+
+
+def styled_label(text="", pt=10, color="#1F2328", weight=QtGui.QFont.Normal, spacing=0.0):
+    """A QLabel in a point size, colour and weight (spacing: extra letter spacing in pixels)."""
+    label = QtWidgets.QLabel(text)
+    font = label.font()
+    font.setPointSizeF(pt)
+    font.setWeight(weight)
+    if spacing:
+        font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, spacing)
+    label.setFont(font)
+    label.setStyleSheet(f"color: {color}; background: transparent; border: none;")
+    return label
+
+
+def scientific(value, unit):
+    """value with 3 significant digits and its unit; outside 0.01..9999 as '1.23 × 10⁻⁵'."""
+    mantissa, exponent = f"{value:.2e}".split("e")
+    if -2 <= int(exponent) <= 3:
+        return f"{value:.3g} {unit}"
+    return f"{float(mantissa):.3g} × 10{str(int(exponent)).translate(str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹'))} {unit}"
+
+
+class SidebarStep(QtWidgets.QPushButton):
+    """A sidebar step: a status badge (a grey icon for the tools), the name with a subtitle under it (the current
+    step only), and a tag at the right."""
+
+    def __init__(self, name, tool=False):
+        super().__init__()
+        self.name, self.tool = name, tool
+        self.setObjectName("step")
+        layout = QtWidgets.QHBoxLayout(self)
+        layout.setContentsMargins(9, 3, 10, 3)
+        layout.setSpacing(8)
+        self.badge, self.title, self.subtitle, self.tag = (QtWidgets.QLabel(), styled_label(name, 11),
+                                                           styled_label(pt=9), styled_label(pt=9))
+        text = QtWidgets.QVBoxLayout()
+        text.setSpacing(0)
+        text.addWidget(self.title)
+        text.addWidget(self.subtitle)
+        layout.addWidget(self.badge)
+        layout.addLayout(text)
+        layout.addStretch(1)
+        layout.addWidget(self.tag)
+        for child in (self.badge, self.title, self.subtitle, self.tag):    # clicks and tooltips go to the step
+            child.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)
+        self.show_state("done")
+
+    def show_state(self, state, tag="", subtitle="", current=False):
+        if current:
+            border, background = ("1.5px solid #D64541", "#FDF3F2") if state == "need" else ("1.5px solid #2F6FDE",
+                                                                                               "#F2F6FF")
+        elif state == "stale":
+            border, background = "1px solid #F0D58A", "#FFFBEF"
+        else:
+            border, background = "1px solid #E1E4E8", "white"
+        self.setStyleSheet(f"QPushButton#step {{ background: {background}; border: {border}; border-radius: 7px; }}"
+                           f"QPushButton#step:hover:!disabled {{ border-color: #2F6FDE; }}")
+        self.badge.setPixmap(tool_icon(self.name) if self.tool else step_badge(state))
+        font = self.title.font()
+        font.setWeight(QtGui.QFont.DemiBold if current else QtGui.QFont.Medium)
+        self.title.setFont(font)
+        self.title.setStyleSheet(f"color: {TEXT_COLOR['lock'] if state == 'lock' else '#1F2328'}; background: "
+                                 "transparent; border: none;")
+        for label, text in ((self.subtitle, subtitle if current else ""), (self.tag, tag)):
+            label.setText(text)
+            label.setVisible(bool(text))
+            label.setStyleSheet(f"color: {TEXT_COLOR[state]}; background: transparent; border: none;")
+        # taller with a subtitle (a button's size ignores its layout)
+        self.setFixedHeight(6 + self.title.sizeHint().height() + (self.subtitle.sizeHint().height()
+                                                                   if self.subtitle.text() else 0))
+
+
 class MainWindow(QtWidgets.QMainWindow):
     WINDOW_SIZE = (1280, 768)
     SIDEBAR_WIDTH = 250
     MESSAGE_HEIGHT = 162
     
-    #Workflow configuration
+    # The log message of the workflow step that a flag completes (handle_state_change)
     WORKFLOW_STEPS = {
-        'geometry_loaded': {
-            'enables': ['Material', 'Structural Loads', 'Thermal Loads'],
-            'message': "Geometry loaded. You can now define material properties."
-        },
-        'material_defined': {
-            'enables': [],
-            'message': "Material defined. You can now apply structural or thermal loads.",
-            'icon': 'check'
-        },
-        'structural_loads_complete': {
-            'enables': ['Analysis', 'TopOpt Options'],
-            'message': "Structural loads complete (forces and constraints applied). You can now run analysis or define TopOpt options.",
-            'icon': 'check'
-        },
-        'thermal_loads_complete': {
-            'enables': ['Analysis', 'TopOpt Options'],
-            'message': "Thermal loads applied. You can now run analysis or define TopOpt options.",
-            'icon': 'check'
-        },
-        'analysis_performed': {
-            'message': "Analysis completed.",
-            'icon': 'check'
-        },
-        'topopt_options_defined': {
-            'enables': ['TopOpt Execute'],
-            'message': "TopOpt options defined. You can now run topology optimization.",
-            'icon': 'check'
-        }
+        'geometry_loaded': "Geometry loaded. You can now define material properties.",
+        'material_defined': "Material defined. You can now apply structural or thermal loads.",
+        'structural_loads': "Structural loads complete (forces and constraints applied). You can now run "
+                                     "analysis or define TopOpt options.",
+        'thermal_loads.applied': "Thermal loads applied. You can now run analysis or define TopOpt options.",
+        'topopt.options_defined': "TopOpt options defined. You can now run topology optimization.",
     }
-    
-    #Button configuration with workflow requirements
+
+    # The sidebar steps by section; "requires" is what a step needs before it opens (missing_requirement)
     BUTTON_CONFIG = [
-        {"name": "Units", "icon": "arrow", "handler": "open_units_window"},
-        {"name": "Geometry", "icon": "arrow", "handler": "open_geometry_window"},
-        {"name": "Material", "icon": "cross", "requires": "geometry_loaded", "handler": "open_material_window"},
-        {"name": "Structural Loads", "icon": "cross", "requires": "material_defined", "handler": "open_structural_loads_window"},
-        {"name": "Thermal Loads", "icon": "cross", "requires": "material_defined", "handler": "open_thermal_loads_window"},
-        {"name": "Body force", "icon": "cross", "requires": "material_defined", "handler": "open_body_force_window"},
-        {"name": "Display Options", "icon": "arrow", "handler": "open_display_options_window"},
-        {"name": "Analysis", "icon": "cross", "requires": "loads_applied", "handler": "open_analysis_window"},
-        {"name": "TopOpt Options", "icon": "cross", "requires": "loads_applied", "handler": "open_topopt_options_window"},
-        {"name": "TopOpt Execute", "icon": "cross", "requires": "topopt_options_defined", "handler": "open_structural_topopt_window"},
-        {"name": "TopOpt Postprocess", "icon": "cross", "requires": "topopt_performed", "handler": "open_topopt_results_window"},
-        {"name": "Projects", "icon": "arrow", "handler": "open_projects_window"},
-        {"name": "Help", "icon": "arrow", "handler": "show_help"}
+        {"name": "Units", "section": "Set up", "handler": "open_units_window"},
+        {"name": "Geometry", "section": "Set up", "handler": "open_geometry_window"},
+        {"name": "Material", "section": "Set up", "requires": "geometry_loaded", "handler": "open_material_window"},
+        {"name": "Structural Loads", "section": "Loads", "requires": "material_defined",
+         "handler": "open_structural_loads_window"},
+        {"name": "Thermal Loads", "section": "Loads", "requires": "material_defined",
+         "handler": "open_thermal_loads_window"},
+        {"name": "Analysis", "section": "Analysis", "requires": "loads_applied", "handler": "open_analysis_window"},
+        {"name": "TopOpt Options", "section": "Optimization", "requires": "loads_applied",
+         "handler": "open_topopt_options_window"},
+        {"name": "TopOpt Execute", "section": "Optimization", "requires": "topopt_options_defined",
+         "handler": "open_structural_topopt_window"},
+        {"name": "TopOpt Postprocess", "section": "Optimization", "requires": "topopt_performed",
+         "handler": "open_topopt_results_window"},
+        {"name": "Display Options", "section": "Tools", "handler": "open_display_options_window"},
+        {"name": "Projects", "section": "Tools", "handler": "open_projects_window"},
+        {"name": "Help", "section": "Tools", "handler": "show_help"}
     ]
+
+    # What a change makes out of date in a TopOpt result (update_LivVar), by workflow key or its first part
+    CHANGES = {"material_defined": "material changed", "structural_loads": "loads changed",
+               "thermal_loads": "loads changed", "mesh_generated": "mesh changed",
+               "topopt.options_defined": "options changed"}
 
     def __init__(self, parent=None):
         super(MainWindow, self).__init__(parent)
@@ -351,6 +519,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.setup_visualization()
         self.connect_events()
         self.session_results = None                # temporary results folder (result_file), made when first needed
+        self.show_info_bar = True                  # Display Options -> Show text
         settings = gui_settings()
         if settings.value("geometry") is not None:
             self.restoreGeometry(settings.value("geometry"))
@@ -381,6 +550,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.selected_regions = []       # node-mode box selections: all surface nodes inside, resolved at solve time
         self.stl_geom = None
         self.hex_mesh = None
+        self.run_iteration = 0           # iterations done by the running optimization (show_run_iteration)
 
         self.topopt_options = None
         self.optimization_spec = None  # OptimizationSpec edited in TopOpt Execute (gui/optimization_setup.py)
@@ -395,7 +565,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "structural_loads": {
                 "applied": False,
                 "fixed_constraints": False,
-                "forces_applied": False
+                "forces_applied": False,
+                "body_force": False
             },
             "thermal_loads": {
                 "applied": False,
@@ -411,7 +582,9 @@ class MainWindow(QtWidgets.QMainWindow):
             "topopt": {
                 "options_defined": False,
                 "structural_performed": False,
-                "thermal_performed": False
+                "thermal_performed": False,
+                "stale": None,                 # why the TopOpt result is out of date ("loads changed"), if it is
+                "exported": False              # its part saved as STL (TopOpt Postprocess)
             },
             "current_step": "init"
         }
@@ -430,62 +603,77 @@ class MainWindow(QtWidgets.QMainWindow):
         self.create_status_bar()
 
     def create_main_layout(self):
-        """Create the main horizontal layout with PyVista frame"""
+        """The main row: the 3D view, with the info bar above it, in a rounded frame; the sidebar comes after."""
         self.h_layout = QtWidgets.QHBoxLayout()
         self.h_layout.setSpacing(10)
         self.h_layout.setContentsMargins(10, 10, 10, 10)
-        
-        #PyVista Frame
         self.pv_frame = QtWidgets.QFrame()
+        self.pv_frame.setObjectName("view")
+        self.pv_frame.setStyleSheet("QFrame#view { background: white; border: 1px solid #E1E4E8; border-radius: 8px; }")
         self.pv_frame.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
         self.pv_layout = QtWidgets.QVBoxLayout(self.pv_frame)
-        self.pv_layout.setContentsMargins(0, 0, 0, 0)
+        self.pv_layout.setContentsMargins(1, 1, 1, 1)
+        self.pv_layout.setSpacing(0)
+        self.pv_layout.addWidget(self.create_info_bar())
         self.plotter = QtInteractor(self.pv_frame)
         self.pv_layout.addWidget(self.plotter.interactor)
         self.h_layout.addWidget(self.pv_frame, stretch=4)
 
-    def create_sidebar(self):
-        """Create sidebar with buttons based on configuration"""
-        self.sidebar = QtWidgets.QFrame()
-        sidebar_layout = QtWidgets.QVBoxLayout(self.sidebar)
-        sidebar_layout.setContentsMargins(5, 5, 5, 5)
-        self.sidebar.setFixedWidth(self.SIDEBAR_WIDTH)
-        self.sidebar_buttons = {}
-        
-        button_style = """
-            QPushButton {
-                background-color: white;
-                color: black;
-                border: 1px solid #CCCCCC;
-                text-align: left;
-                padding: 4px;
-                font-size: 12pt;
-            }
-            QPushButton:hover {
-                background-color: #F0F0F0;
-            }
-            QPushButton:disabled {
-                color: #A0A0A0;
-            }
-        """
-        
-        for config in self.BUTTON_CONFIG:
-            btn = self.create_button(config, button_style)
-            sidebar_layout.addWidget(btn)
-            self.sidebar_buttons[config["name"]] = btn
-        self.refresh_sidebar()
-            
-        sidebar_layout.addStretch()
-        self.h_layout.addWidget(self.sidebar, stretch=0)
+    def create_info_bar(self):
+        """The bar above the 3D view: the part's file, size, volume and material (update_geometry_info_text), and
+        at the right a chip with the state of the optimization (refresh_sidebar). Hidden until a part is loaded."""
+        self.info_bar = QtWidgets.QFrame()
+        self.info_bar.setObjectName("info")
+        self.info_bar.setStyleSheet("QFrame#info { background: #F7F8FA; border: none; border-bottom: 1px solid "
+                                    "#E4E6E9; border-top-left-radius: 7px; border-top-right-radius: 7px; }")
+        self.info_bar.setFixedHeight(34)
+        row = QtWidgets.QHBoxLayout(self.info_bar)
+        row.setContentsMargins(12, 0, 10, 0)
+        row.setSpacing(6)
+        self.info_labels = {"Model": styled_label(pt=10, weight=QtGui.QFont.DemiBold)}
+        row.addWidget(self.info_labels["Model"])
+        for key in ("Size", "Volume", "Material"):
+            row.addSpacing(12)
+            row.addWidget(styled_label(key, 9, "#7A8088"))
+            self.info_labels[key] = styled_label(pt=9)
+            row.addWidget(self.info_labels[key])
+        row.addStretch(1)
+        self.info_chip = styled_label(pt=9, weight=QtGui.QFont.DemiBold)
+        row.addWidget(self.info_chip)
+        self.info_bar.hide()
+        return self.info_bar
 
-    def create_button(self, config, style):
-        """Create a single button based on configuration"""
-        btn = QtWidgets.QPushButton(config["name"])
-        btn.setStyleSheet(style)
-        btn.setIcon(self.get_icon(config["icon"]))
-        btn.setIconSize(QSize(16, 16))
-        btn.clicked.connect(lambda: self.handle_button_click(config))
-        return btn
+    def create_sidebar(self):
+        """The sidebar: the steps of BUTTON_CONFIG under their section headers (refresh_sidebar shows their
+        states), in a scroll area for short windows."""
+        content = QtWidgets.QWidget()
+        layout = QtWidgets.QVBoxLayout(content)
+        layout.setContentsMargins(5, 0, 5, 0)
+        layout.setSpacing(3)
+        self.sidebar_buttons, self.section_notes = {}, {}
+        for config in self.BUTTON_CONFIG:
+            section = config["section"]
+            if section not in self.section_notes:
+                head = QtWidgets.QHBoxLayout()
+                head.setContentsMargins(4, 7 if self.section_notes else 0, 4, 1)
+                head.addWidget(styled_label(section.upper(), 8, "#6B7280", QtGui.QFont.DemiBold, 0.6))
+                head.addStretch(1)
+                self.section_notes[section] = styled_label(pt=8, weight=QtGui.QFont.DemiBold)
+                head.addWidget(self.section_notes[section])
+                layout.addLayout(head)
+            step = SidebarStep(config["name"], tool=section == "Tools")
+            step.clicked.connect(lambda _checked=False, c=config: self.handle_button_click(c))
+            layout.addWidget(step)
+            self.sidebar_buttons[config["name"]] = step
+        layout.addStretch(1)
+        self.sidebar = QtWidgets.QScrollArea()
+        self.sidebar.setWidget(content)
+        self.sidebar.setWidgetResizable(True)
+        self.sidebar.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.sidebar.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.sidebar.setFixedWidth(self.SIDEBAR_WIDTH)
+        self.refresh_sidebar()
+        self.h_layout.addWidget(self.sidebar, stretch=0)
 
     def create_message_frame(self):
         """Create message display frame"""
@@ -573,28 +761,21 @@ class MainWindow(QtWidgets.QMainWindow):
 #################################################################
 
     def update_geometry_info_text(self):
-        """Update the geometry info text in the upper left corner with current units and material."""
+        """Show the part's file, size, volume (in the Units) and material in the info bar above the 3D view."""
         if not self.stl_geom:
             return
-        area, volume, _, _ = self.stl_geom.compute_mass_properties()
-        bounds = self.stl_geom.get_bounding_box()
-        length_unit = self.settings.get_length_unit_string()
-        material_name = self.applied_material.get("name", "None") if getattr(self, "applied_material", None) else "None"
-        info_lines = [
-            f"Model: {os.path.basename(self.stl_geom.file_path)}",
-            f"Volume: {volume:.2e} {length_unit}³",
-            f"Length: {bounds[1] - bounds[0]:.2e} {length_unit}" if bounds else "Length: N/A",
-            f"Material: {material_name}"
-        ]
-        self.plotter.remove_actor("geometry_info")
-        self.plotter.add_text(
-            "\n".join(info_lines),
-            position="upper_left",
-            font_size=12,
-            color="black",
-            name="geometry_info",
-            font="arial"
-        )
+        s = self.settings
+        _, volume, _, _ = self.stl_geom.compute_mass_properties()
+        b = self.stl_geom.get_bounding_box()
+        material = (self.applied_material or {}).get("name")
+        self.info_labels["Model"].setText(os.path.basename(self.stl_geom.file_path))
+        self.info_labels["Size"].setText(" × ".join(f"{s.display('length', b[i + 1] - b[i]):.4g}" for i in (0, 2, 4))
+                                         + f" {s.unit('length')}")
+        self.info_labels["Volume"].setText(scientific(s.display("volume", volume), s.unit("volume")))
+        self.info_labels["Material"].setText(material or "not set")
+        self.info_labels["Material"].setStyleSheet(f"color: {'#1F2328' if material else TEXT_COLOR['lock']}; "
+                                                   "background: transparent; border: none;")
+        self.info_bar.setVisible(self.show_info_bar)
 
     def clear_part(self):
         """Forget the current part before another STL or project is loaded: its loads, picks, material, mesh,
@@ -617,18 +798,20 @@ class MainWindow(QtWidgets.QMainWindow):
         self.plotter.disable_picking()
         if self.plotter.iren:                          # None off screen (tests): nothing to click
             self.plotter.iren.remove_observers("RightButtonPressEvent")
-        for config in self.BUTTON_CONFIG:
-            self.set_sidebar_icon(config["name"], config["icon"])
+        self.info_bar.hide()
+        self.refresh_sidebar()
 
-    def load_stl(self, file_path, how="Geometry loaded"):
-        """Make the STL at file_path the part, after clearing the old one (clear_part). A file that can't be read
-        or holds no triangles is refused, and the current part stays. Returns whether it was loaded."""
+    def load_stl(self, file_path, how="Geometry loaded", stl_unit=None):
+        """Make the STL at file_path the part, after clearing the old one (clear_part). Its numbers are read in
+        stl_unit ("m", "mm" or "in"; default: the length unit of the Units) and kept in metres. A file that can't be
+        read or holds no triangles is refused, and the current part stays. Returns whether it was loaded."""
         if self.run_in_progress():
             QtWidgets.QMessageBox.warning(self, "Optimization running", "Stop the optimization before loading a part.")
             return False
         busy()
+        stl_unit = stl_unit or self.settings.unit("length")
         try:
-            stl_geom = STLGeom(file_path)
+            stl_geom = STLGeom(file_path, units.METRES_PER_STL_UNIT[stl_unit])
             if len(stl_geom.mesh.vectors) == 0:
                 raise ValueError("no triangles found; is it an STL file?")
         except Exception as e:
@@ -637,7 +820,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.clear_part()
         stl_geom.plotGeometry(show_edges=False, show_axes=True, show_bounding_box=False, plotter=self.plotter,
                               color=MATERIAL_COLOR)
-        self.stl_geom = stl_geom
+        self.stl_geom, self.stl_unit = stl_geom, stl_unit
         self.update_geometry_info_text()
         if self.plotter.iren:                          # None off screen (tests): nothing to click
             picker = pv._vtk.vtkCellPicker()
@@ -646,10 +829,12 @@ class MainWindow(QtWidgets.QMainWindow):
                                               show_message=False, left_clicking=True, show_point=False)
             self.plotter.iren.add_observer("RightButtonPressEvent", self.on_right_button_press)
         self.update_LivVar('geometry_loaded', True)
-        self.set_sidebar_icon("Geometry", "check")
-        self.set_sidebar_icon("Material", "arrow")
         self.setWindowTitle(f"PyTO-AD \u2014 {os.path.basename(file_path)}")
-        self.message_text.append(f"{how}: {os.path.basename(file_path)}")
+        self.message_text.append(f"{how}: {os.path.basename(file_path)} (lengths read in {stl_unit})")
+        b = stl_geom.get_bounding_box()
+        if stl_unit == "m" and max(b[1] - b[0], b[3] - b[2], b[5] - b[4]) > 10:
+            self.message_text.append("The part is more than 10 m long. If the STL is in mm or inches, choose that "
+                                     "unit system in Units and load it again.")
         return True
 
     def run_in_progress(self):
@@ -692,23 +877,116 @@ class MainWindow(QtWidgets.QMainWindow):
             return "Define the material first (Material)."
         if requirement == "loads_applied" and not (state["structural_loads"]["applied"] or
                                                    state["thermal_loads"]["applied"]):
-            return "Apply structural loads (a support and a force) or thermal loads first."
+            return "Apply structural loads (a support, and a force or an acceleration) or thermal loads first."
         if requirement == "topopt_options_defined" and not state["topopt"]["options_defined"]:
             return "Set the TopOpt Options first."
+        if requirement == "topopt_performed" and not getattr(self, "topopt_results", None):
+            return "Run the optimization first (TopOpt Execute)."
         return None
 
-    def refresh_sidebar(self):
-        """Enable the sidebar steps that are ready and disable the others, with what they need as tooltip."""
+    def sidebar_states(self):
+        """Each sidebar step's (state, tag, subtitle). States: done; next (ready to do); need (started, but something
+        is missing); run (optimizing); stale (a result older than a change of its inputs); opt / unused (structural
+        or thermal loads that are optional / not used); lock (not ready, see missing_requirement)."""
+        V = self.LivVar
+        structural, thermal = V["structural_loads"], V["thermal_loads"]
+        results = getattr(self, "topopt_results", None)
+        stale = V["topopt"]["stale"] if results else None
+        status = ((results or {}).get("history") or {}).get("status") or {}       # none if stopped by the user
+        window = getattr(self, "structural_topopt_window", None)
+        thermal_loads = getattr(getattr(self, "thermal_loads_window", None), "thermal_loads", None) or {}
+        sets = lambda n: f"{n} set" + ("s" if n != 1 else "")
+        states = {
+            "Units": ("done", self.settings.unit_system, ""),
+            "Geometry": ("done", "", "") if V["geometry_loaded"] else ("next", "", "Load an STL file"),
+            "Material": (("done", (self.applied_material or {}).get("name", ""), "") if V["material_defined"] else
+                         ("next", "", "Choose a material")),
+            "Structural Loads": (
+                ("done", sets(len(self.constraint_data) + len(self.force_data) + bool(structural["body_force"])), "")
+                if structural["applied"] else
+                ("need", "", "Needs a force or acceleration") if structural["fixed_constraints"] else
+                ("need", "", "Needs a support") if structural["forces_applied"] or structural["body_force"] else
+                ("unused", "not used", "") if thermal["applied"] else ("next", "", "Add a support and a load")),
+            "Thermal Loads": (
+                ("done", sets(sum(len(thermal_loads.get(k) or []) for k in
+                                  ("fixed_temps", "heat_sources", "total_heat_sources"))), "") if thermal["applied"]
+                else ("unused", "not used", "") if structural["applied"] else ("opt", "", "")),
+            "Analysis": (("done", f"{self.hex_mesh.num_elems:,} elements".replace(",", "\u2009"), "")
+                         if self.hex_mesh is not None else ("next", "", "Generate the mesh")),
+            "TopOpt Options": ("done", "", "") if V["topopt"]["options_defined"] else ("next", "", "Apply the options"),
+            "TopOpt Execute": (
+                ("run", "", f"Iteration {self.run_iteration} · running" if self.run_iteration else "Starting")
+                if getattr(window, "optimization_running", False) else
+                ("stale", "", f"Out of date · {stale}") if stale else
+                ("done", f"{status.get('iterations', results['iterations'])} iter.", "") if results else
+                ("next", "", "Run the optimization")),
+            "TopOpt Postprocess": (("stale", "", "") if stale else
+                                   ("done", "", "") if V["topopt"]["exported"] else
+                                   ("next", "", "Export the part as STL")),
+        }
         for config in self.BUTTON_CONFIG:
+            if config["name"] in states and self.missing_requirement(config):
+                states[config["name"]] = ("lock", "", "")
+        return states
+
+    def refresh_sidebar(self):
+        """Show each step's state (sidebar_states; the first one to act on is highlighted with its subtitle), enable
+        the steps that are ready, with what the others need as tooltip, and show the run's state in the info bar."""
+        states = self.sidebar_states()
+        current = next((name for name, (state, _, _) in states.items() if state in ("next", "need", "run", "stale")),
+                       None)
+        for config in self.BUTTON_CONFIG:
+            name = config["name"]
             missing = self.missing_requirement(config)
-            self.sidebar_buttons[config["name"]].setEnabled(missing is None)
-            self.sidebar_buttons[config["name"]].setToolTip(missing or "")
+            step = self.sidebar_buttons[name]
+            step.setEnabled(missing is None)
+            step.setToolTip(missing or "")
+            if name in states:
+                step.show_state(*states[name], current=name == current)
+        loads = states["Structural Loads"]
+        self.section_notes["Loads"].setText(
+            ("! needs a load" if self.LivVar["structural_loads"]["fixed_constraints"] else "! needs a support")
+            if loads[0] == "need" else "✓ done" if "done" in (loads[0], states["Thermal Loads"][0]) else "")
+        self.section_notes["Loads"].setStyleSheet(f"color: {TEXT_COLOR['need' if loads[0] == 'need' else 'done']}; "
+                                                  "background: transparent; border: none;")
+        state = states["TopOpt Execute"][0]
+        results = getattr(self, "topopt_results", None)
+        if state == "run":
+            chip = f"Iteration {self.run_iteration}" if self.run_iteration else "Starting"
+        elif state == "stale":
+            chip = states["TopOpt Execute"][2]
+        elif state == "done":                           # the log has the details
+            status = (results["history"] or {}).get("status")
+            chip, state = ((status["stop_reason"][:1].upper() + status["stop_reason"][1:], "done")
+                           if status and results["success"] else
+                           ("Not successful", "need") if status else ("Stopped", "opt"))
+            chip += f" · {status['iterations'] if status else results['iterations']} iterations"
+        else:
+            chip = ""
+        self.info_chip.setText(chip)
+        self.info_chip.setVisible(bool(chip))
+        if chip:
+            self.info_chip.setStyleSheet(f"color: {TEXT_COLOR[state]}; background: {CHIP_BACKGROUND[state]}; "
+                                         "border-radius: 10px; padding: 3px 9px;")
+
+    def show_run_iteration(self, history):
+        """After each iteration of TopOpt Execute (its history so far): the iteration in the sidebar and info bar."""
+        self.run_iteration = len(history.get("objective", []))
+        self.refresh_sidebar()
 
     def update_LivVar(self, key, value=True):
-        """Update state and trigger UI updates"""
+        """Set a workflow flag ('a.b' for LivVar['a']['b']), log its step and refresh the sidebar. A change of an
+        input of a TopOpt result (MainWindow.CHANGES) makes that result out of date until the next run."""
         self.unsaved = True
         self.set_nested_value(self.LivVar, key.split('.'), value)
+        changes = MainWindow.CHANGES
+        reason = changes.get(key) or changes.get(key.split(".")[0])
+        if reason and getattr(self, "topopt_results", None):
+            self.LivVar["topopt"]["stale"] = reason
+        if key == "topopt.structural_performed":       # a new result: up to date, not exported yet
+            self.LivVar["topopt"].update(stale=None, exported=False)
         self.handle_state_change(key, value)
+        self.refresh_sidebar()
 
     def set_nested_value(self, dictionary, keys, value):
         """Set value in nested dictionary using key path"""
@@ -717,109 +995,28 @@ class MainWindow(QtWidgets.QMainWindow):
         dictionary[keys[-1]] = value
 
     def handle_state_change(self, key, value):
-        """Handle state changes and update UI accordingly"""
-        state_handlers = {
-            'geometry_loaded': self.handle_geometry_loaded,
-            'material_defined': self.handle_material_defined,
-            'structural_loads.forces_applied': self.handle_structural_loads_change,
-            'structural_loads.fixed_constraints': self.handle_structural_loads_change,
-            'thermal_loads.applied': self.handle_thermal_loads_applied,
-            'topopt.options_defined': self.handle_topopt_options_defined,
-        }
-        
-        handler = state_handlers.get(key)
-        if handler:
-            handler(value)
-
-    def handle_geometry_loaded(self, value):
-        if value:
-            self.update_workflow_step('geometry_loaded')
-
-    def handle_material_defined(self, value):
-        if value:
-            self.update_workflow_step('material_defined')
-
-    def handle_structural_loads_change(self, value):
-        if (self.LivVar['structural_loads']['forces_applied'] and 
-            self.LivVar['structural_loads']['fixed_constraints']):
-            self.LivVar['structural_loads']['applied'] = True
-            self.update_workflow_step('structural_loads_complete')
-
-    def handle_thermal_loads_applied(self, value):
-        if value:
-            self.update_workflow_step('thermal_loads_complete')
-
-    def handle_topopt_options_defined(self, value):
-        if value:
-            self.update_workflow_step('topopt_options_defined')
+        """Log the workflow step that a flag completes (WORKFLOW_STEPS). Structural loads are complete once they have
+        a support, and a force or an acceleration."""
+        loads = self.LivVar['structural_loads']
+        if key in ('structural_loads.forces_applied', 'structural_loads.fixed_constraints', 'structural_loads.body_force'):
+            key = 'structural_loads' if loads['fixed_constraints'] and (loads['forces_applied'] or loads['body_force']) \
+                else None
+            loads['applied'] = loads['applied'] or key is not None
+        if value and key in self.WORKFLOW_STEPS:
+            self.message_text.append(self.WORKFLOW_STEPS[key])
 
     def refresh_loads_state(self):
-        """Recompute the load flags from the stored boundary conditions after one was deleted. A step that is no
-        longer complete goes back to its not-ready icon (the reverse of handle_structural_loads_change and
-        handle_thermal_loads_applied); Analysis / TopOpt Options need structural or thermal loads again."""
+        """Recompute the load flags from the stored boundary conditions (and the whole-body acceleration) after one
+        was deleted; incomplete loads lock Analysis and TopOpt Options again, and a TopOpt result is out of date."""
         loads = self.LivVar['structural_loads']
         loads['forces_applied'] = bool(self.force_data)
         loads['fixed_constraints'] = bool(self.constraint_data)
-        loads['applied'] = loads['forces_applied'] and loads['fixed_constraints']
+        loads['body_force'] = any((getattr(self, "body_force", None) or {}).values())
         thermal_loads = getattr(getattr(self, "thermal_loads_window", None), "thermal_loads", None) or {}
         self.LivVar['thermal_loads']['applied'] = any(
             thermal_loads.get(k) for k in ("fixed_temps", "heat_sources", "total_heat_sources"))
-        self.set_sidebar_icon("Structural Loads", "check" if loads['applied'] else "arrow")
-        self.set_sidebar_icon("Thermal Loads", "check" if self.LivVar['thermal_loads']['applied'] else "arrow")
-        if not (loads['applied'] or self.LivVar['thermal_loads']['applied']):
-            for name in ("Analysis", "TopOpt Options"):
-                self.set_sidebar_icon(name, "cross")
-
-    def update_workflow_step(self, step_key):
-        """Update workflow step and associated UI elements"""
-        step_config = self.WORKFLOW_STEPS.get(step_key, {})
-        
-        #Update enabled buttons
-        for button_name in step_config.get('enables', []):
-            self.set_sidebar_icon(button_name, "arrow")
-            
-        #Update current step icon
-        icon = step_config.get('icon', 'check')
-        button_name = self.get_button_name_for_step(step_key)
-        if button_name:
-            self.set_sidebar_icon(button_name, icon)
-            
-        #Show message
-        message = step_config.get('message', '')
-        if message:
-            self.message_text.append(message)
-
-    def get_button_name_for_step(self, step_key):
-        """Map workflow step to button name"""
-        step_to_button = {
-            'material_defined': 'Material',
-            'structural_loads_complete': 'Structural Loads',
-            'thermal_loads_complete': 'Thermal Loads',
-            'analysis_performed': 'Analysis',
-            'topopt_options_defined': 'TopOpt Options'
-        }
-        return step_to_button.get(step_key)
-
-    def get_icon(self, icon_type):
-        """Get icon based on type"""
-        base_path = os.path.dirname(__file__)
-        icon_files = {
-            "arrow": "arrow-right.png",
-            "arrow-blue": "arrow-blue.png", 
-            "cross": "cross.png",
-            "check": "check.png"
-        }
-        
-        icon_file = os.path.join(base_path, icon_files.get(icon_type, ""))
-        return QIcon(icon_file) if os.path.exists(icon_file) else QIcon()
-
-    def set_sidebar_icon(self, button_text, icon_type):
-        """Update a sidebar button's icon, and which steps are enabled (every workflow change ends here)."""
-        btn = self.sidebar_buttons.get(button_text)
-        if btn:
-            btn.setIcon(self.get_icon(icon_type))
-        self.refresh_sidebar()
-
+        self.update_LivVar('structural_loads.applied',
+                           loads['fixed_constraints'] and (loads['forces_applied'] or loads['body_force']))
 
     def update_highlights(self):
         """Update triangle highlights"""
@@ -892,6 +1089,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def on_left_button_press(self, picked_point, picker=None):
         """Handle left click for triangle selection"""
         if not picker or not self.stl_geom:
+            return
+        if getattr(self, 'highlight_mode', 'coarse') == 'body':
+            self.message_text.append("Whole body is selected: nothing to pick, press Apply.")
             return
         
         # Get the picked actor and cell ID
@@ -1091,9 +1291,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_topopt_options_window(self):
         if self._raise_if_open("topopt_options_window"):
             return
-        # Only remove mesh/analysis/result actors, keep geometry, loads, constraints, and info
+        # Only remove mesh/analysis/result actors, keep geometry, loads and constraints
         keep_names = {
-            "geometry_info",
             "stl_geometry",
         }
         # Add all structural/thermal load actors and constraint actors to keep_names
@@ -1142,8 +1341,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_structural_topopt_window(self):
         if self._raise_if_open("structural_topopt_window"):
             return
-        self.structural_topopt_window = StructuralTopOptWindow(self)
-        self.structural_topopt_window.show()
+        window = self.structural_topopt_window = StructuralTopOptWindow(self)
+        # the sidebar and the info bar follow the run: started, after each iteration, finished
+        window.optimize_button.clicked.connect(lambda: self.show_run_iteration({}))
+        window.history_update.connect(self.show_run_iteration)
+        window.optimization_done.connect(lambda *args: self.refresh_sidebar())
+        window.show()
 
     def open_projects_window(self):
         dialog = ProjectsWindow(self)
@@ -1161,10 +1364,6 @@ class MainWindow(QtWidgets.QMainWindow):
         self.topopt_results_window = TopOptResultsWindow(self)
         self.topopt_results_window.show()
 
-    def open_body_force_window(self):
-        dialog = BodyForceWindow(self)
-        dialog.exec_()
-
     def show_coming_soon(self):
         QtWidgets.QMessageBox.information(self, "Coming Soon", 
                                          "This feature will be implemented soon.")
@@ -1179,114 +1378,39 @@ class MainWindow(QtWidgets.QMainWindow):
             "Open source under the GNU GPL v3.0.")
 #---------------------------------------------------------------------------
 class Settings:
+    """The Units: what values are typed and shown in. Every value is kept in SI (m, N, Pa, K, ...; see
+    pyto.core.units), converted where it is typed (si, kelvin) and where it is shown (display, temperature)."""
     def __init__(self):
         self.unit_system = "MKS"
         self.temperature_unit = "Kelvin"
         self.angle_unit = "Degree"
-
-        #Add conversion factors for different unit systems
-        self.unit_conversions = {
-            #Length conversions to/from meters
-            "length": {
-                "MKS": 1.0,       # meters (base)
-                "mmKS": 1000.0,   # millimeters
-                "IPS": 39.37      # inches
-            },
-            #Force conversions to/from Newtons
-            "force": {
-                "MKS": 1.0,      # Newtons (base)
-                "mmKS": 1.0,     # Newtons
-                "IPS": 0.2248    # pounds-force
-            },
-            #Stress conversions to/from Pascal
-            "stress": {
-                "MKS": 1.0,           # Pascal (base) 
-                "mmKS": 1.0e-6,       # MPa
-                "IPS": 1.45038e-4     # psi
-            }
-        }
 
     def update_settings(self, unit_system, temperature_unit, angle_unit):
         self.unit_system = unit_system
         self.temperature_unit = temperature_unit
         self.angle_unit = angle_unit
 
-    def convert_length(self, value, from_system="MKS", to_system=None):
-        """Convert a length value between unit systems"""
-        if to_system is None:
-            to_system = self.unit_system
-            
-        if from_system == to_system:
-            return value
-            
-        #Convert to meters first (base unit)
-        value_in_meters = value / self.unit_conversions["length"][from_system]
-        
-        #Then convert to target unit
-        return value_in_meters * self.unit_conversions["length"][to_system]
-    
-    def convert_force(self, value, from_system="MKS", to_system=None):
-        """Convert a force value between unit systems"""
-        if to_system is None:
-            to_system = self.unit_system
-            
-        if from_system == to_system:
-            return value
-            
-        #Convert to newtons first (base unit)
-        value_in_newtons = value / self.unit_conversions["force"][from_system]
-        
-        #Then convert to target unit
-        return value_in_newtons * self.unit_conversions["force"][to_system]
-    
-    def convert_stress(self, value, from_system="MKS", to_system=None):
-        """Convert a stress value between unit systems"""
-        if to_system is None:
-            to_system = self.unit_system
-            
-        if from_system == to_system:
-            return value
-            
-        #Convert to Pascal first (base unit)
-        value_in_pascal = value / self.unit_conversions["stress"][from_system]
-        
-        #Then convert to target unit
-        return value_in_pascal * self.unit_conversions["stress"][to_system]
+    def display(self, kind, si_value):
+        """An SI value of a kind of units.UNITS ("length", "force", ...) in the current units."""
+        return units.to_display(kind, si_value, self.unit_system)
 
-    def get_length_unit_string(self):
-        if self.unit_system == "MKS":
-            return "m"
-        elif self.unit_system == "mmKS":
-            return "mm"
-        elif self.unit_system == "IPS":
-            return "in"
-        return "m"
-    
-    def get_force_unit_string(self):
-        """Return the force unit string"""
-        if self.unit_system == "MKS" or self.unit_system == "mmKS":
-            return "N"
-        elif self.unit_system == "IPS":
-            return "lbf"
-        return "N"  # Default
-    
-    def get_stress_unit_string(self):
-        """Return the appropriate stress unit string"""
-        if self.unit_system == "MKS":
-            return "Pa"
-        elif self.unit_system == "mmKS":
-            return "MPa"
-        elif self.unit_system == "IPS":
-            return "psi"
-        return "Pa"  # Default
+    def si(self, kind, value):
+        """A value typed in the current units, in SI."""
+        return units.to_si(kind, value, self.unit_system)
+
+    def unit(self, kind):
+        return units.UNITS[kind][self.unit_system][1]
+
+    def temperature(self, kelvin):
+        """A temperature in K, in the current temperature unit."""
+        return units.from_kelvin(kelvin, self.temperature_unit)
+
+    def kelvin(self, value):
+        """A temperature typed in the current temperature unit, in K."""
+        return units.to_kelvin(value, self.temperature_unit)
 
     def get_temperature_unit_symbol(self):
-        if self.temperature_unit == "Celsius":
-            return "°C"
-        elif self.temperature_unit == "Fahrenheit":
-            return "°F"
-        else:
-            return "K"
+        return units.TEMPERATURES[self.temperature_unit][2]
 #---------------------------------------------------------------------------
 class UnitsWindow(QtWidgets.QDialog):
     def __init__(self, parent, settings):
@@ -1329,8 +1453,8 @@ class UnitsWindow(QtWidgets.QDialog):
             self.temp_combo.currentText(),
             self.angle_combo.currentText()
         )
-        if hasattr(self.parent(), "set_sidebar_icon"):
-            self.parent().set_sidebar_icon("Units", "check")
+        if hasattr(self.parent(), "refresh_sidebar"):
+            self.parent().refresh_sidebar()                 # the unit system's tag
         if hasattr(self.parent(), "message_text"):
             self.parent().message_text.append(
                 f"Units defined: {self.unit_combo.currentText()}, "
@@ -1345,7 +1469,7 @@ class UnitsWindow(QtWidgets.QDialog):
             self.parent().material_window.update_units()
         if hasattr(self.parent(), "thermal_loads_window"):
             self.parent().thermal_loads_window.update_units()
-        
+        redraw_load_labels(self.parent())
         self.accept()
 #---------------------------------------------------------------------------
 class GeometryWindow(QtWidgets.QDialog):
@@ -1469,9 +1593,9 @@ class MaterialWindow(QtWidgets.QDialog):
         self.fields["Density"] = QtWidgets.QLineEdit()
         form_layout.addRow(self.label_with_unit("Density"), self.fields["Density"])
         self.fields["Thermal Conductivity"] = QtWidgets.QLineEdit()
-        form_layout.addRow("Thermal Conductivity (W/m-K):", self.fields["Thermal Conductivity"])
+        form_layout.addRow(self.label_with_unit("Thermal Conductivity"), self.fields["Thermal Conductivity"])
         self.fields["Thermal Expansion"] = QtWidgets.QLineEdit()
-        form_layout.addRow("Thermal Expansion (m/m-K):", self.fields["Thermal Expansion"])
+        form_layout.addRow("Thermal Expansion (1/K):", self.fields["Thermal Expansion"])
         self.fields["Specific Heat Capacity"] = QtWidgets.QLineEdit()
         form_layout.addRow("Spec. Heat Capacity (J/kg-K):", self.fields["Specific Heat Capacity"])
         self.fields["Price"] = QtWidgets.QLineEdit()
@@ -1496,32 +1620,19 @@ class MaterialWindow(QtWidgets.QDialog):
 
         self.on_material_changed(self.material_combo.currentText())
 
+    UNIT_KINDS = {"Young's Modulus": "stress", "Yield Strength": "stress", "Density": "density",
+                  "Thermal Conductivity": "conductivity"}     # fields shown in the Units; the others are SI
+
     def label_with_unit(self, key):
-        s = self.parent.settings
-        if key == "Young's Modulus" or key == "Yield Strength":
-            return f"{key} ({s.get_stress_unit_string()}):"
-        elif key == "Density":
-            return f"{key} (kg/{s.get_length_unit_string()}³):"
-        return key
+        return f"{key} ({self.parent.settings.unit(self.UNIT_KINDS[key])}):"
 
     def on_material_changed(self, name):
         mat_SI = self.materials_SI[name]
         s = self.parent.settings
         for key, field in self.fields.items():
             value = mat_SI[key]
-            # Convert for display
-            if key in ["Young's Modulus", "Yield Strength"]:
-                value_disp = s.convert_stress(value, from_system="MKS", to_system=s.unit_system)
-            elif key == "Density":
-                # Optionally implement density conversion if needed
-                value_disp = value
-            else:
-                value_disp = value
-            # Show large/small numbers in scientific notation, others as normal
-            if isinstance(value_disp, float) and (abs(value_disp) >= 1e5 or (abs(value_disp) < 1e-2 and value_disp != 0)):
-                field.setText(f"{value_disp:.2e}")
-            else:
-                field.setText(str(value_disp))
+            value_disp = s.display(self.UNIT_KINDS[key], value) if key in self.UNIT_KINDS else value
+            field.setText(f"{value_disp:.6g}")            # 7850, 0.237, 2.1e+11, 7.85e-06
             field.setReadOnly(name != "Custom")
         if self.material_applied:
             self.material_combo.setEnabled(False)
@@ -1537,13 +1648,7 @@ class MaterialWindow(QtWidgets.QDialog):
             for key in self.fields:
                 try:
                     val_disp = float(self.fields[key].text())
-                    # Convert back to SI for storage
-                    if key in ["Young's Modulus", "Yield Strength"]:
-                        val_SI = s.convert_stress(val_disp, from_system=s.unit_system, to_system="MKS")
-                    elif key == "Density":
-                        val_SI = val_disp  # Add conversion if needed
-                    else:
-                        val_SI = val_disp
+                    val_SI = s.si(self.UNIT_KINDS[key], val_disp) if key in self.UNIT_KINDS else val_disp
                 except ValueError:
                     QtWidgets.QMessageBox.warning(self, "Input Error", f"Invalid value for {key}")
                     return
@@ -1557,39 +1662,16 @@ class MaterialWindow(QtWidgets.QDialog):
             'properties': self.materials_SI[name].copy()
         }
 
-        # Update geometry info text if geometry is loaded
-        if getattr(self.parent, "stl_geom", None):
-            self.parent.plotter.remove_actor("geometry_info")
-            area, volume, _, _ = self.parent.stl_geom.compute_mass_properties()
-            bounds = self.parent.stl_geom.get_bounding_box()
-            length_unit = self.parent.settings.get_length_unit_string()
-            material_name = self.parent.applied_material.get("name", "None")
-            info_lines = [
-                f"Model: {os.path.basename(self.parent.stl_geom.file_path)}",
-                f"Volume: {volume:.2e} {length_unit}³",
-                f"Length: {bounds[1] - bounds[0]:.2e} {length_unit}" if bounds else "Length: N/A",
-                f"Material: {material_name}"
-            ]
-            self.parent.plotter.add_text(
-                "\n".join(info_lines),
-                position="upper_left",
-                font_size=12,
-                color="black",
-                name="geometry_info",
-                font="arial",
-            )
+        self.parent.update_geometry_info_text()          # now with the material's name
 
         self.parent.update_LivVar('material_defined', True)
         self.parent.message_text.append(f"Material '{name}' applied successfully.")
-        self.parent.set_sidebar_icon("Material", "check")
-        self.parent.set_sidebar_icon("Structural Loads", "arrow")
         self.close()
 
     def update_units(self):
         form_layout = self.layout().itemAt(0).layout()
-        form_layout.labelForField(self.fields["Young's Modulus"]).setText(self.label_with_unit("Young's Modulus"))
-        form_layout.labelForField(self.fields["Yield Strength"]).setText(self.label_with_unit("Yield Strength"))
-        form_layout.labelForField(self.fields["Density"]).setText(self.label_with_unit("Density"))
+        for key in self.UNIT_KINDS:
+            form_layout.labelForField(self.fields[key]).setText(self.label_with_unit(key))
         self.on_material_changed(self.material_combo.currentText())
 
     def showEvent(self, event):
@@ -1629,6 +1711,18 @@ class ScientificDoubleSpinBox(QtWidgets.QDoubleSpinBox):
     def textFromValue(self, value):
         return f"{value:.10g}"
 #---------------------------------------------------------------------------
+def redraw_load_labels(main_window):
+    """Redraw the loads drawn in the 3D view, so their labels show the new Units (not when a result is shown)."""
+    drawn = list(main_window.plotter.actors.values())
+    structural = getattr(main_window, "structural_loads_window", None)
+    loads = getattr(main_window, "force_actors", []) + getattr(main_window, "torque_actors", [])
+    if structural and (any(a in drawn for a in loads) or "body_force_arrow" in main_window.plotter.actors):
+        structural.redraw_loads()
+    thermal = getattr(main_window, "thermal_loads_window", None)
+    if thermal and any(a in drawn for c in thermal.THERMAL_TYPES.values() for a in getattr(thermal, c["actor_list"])):
+        thermal.redraw_thermal_loads()
+
+
 def bc_extent(entry):
     """Where a boundary condition acts, for the Applied lists: '12 triangles', '3 nodes + 1 box(es)'."""
     parts = [f"{len(entry[k])} {label}" for k, label in
@@ -1724,14 +1818,24 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
             "axes": ["Z"],
             "show_force": False,
             "show_torque": False
+        },
+        # Whole body only: an acceleration (gravity); each element carries density x acceleration x volume, scaled
+        # by its design density (gui_elem_body_force), so the load follows the material as it is removed
+        "Acceleration": {
+            "handler": "apply_acceleration",
+            "show_force": False,
+            "show_torque": False,
+            "show_acceleration": True
         }
     }
-    
+
     SELECTION_MODES = {
         "Facet": "coarse",
         "Triangle": "triangle",
         "Node": "node",          # click snaps to the nearest STL vertex; force / supports on those nodes
+        "Whole body": "body",    # the whole part: Acceleration only, nothing to pick
     }
+    BODY_LOAD_TYPES = ["Acceleration"]
 
     
 
@@ -1757,6 +1861,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.create_load_type_control(layout)
         self.create_force_controls(layout)
         self.create_torque_controls(layout)
+        self.create_acceleration_controls(layout)
         self.create_buttons(layout)
         self.applied_list = add_applied_list(self, layout, self.delete_loads)
         self.refresh_applied_list()
@@ -1840,6 +1945,20 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.torque_group.hide()
         parent_layout.addWidget(self.torque_group)
 
+    def create_acceleration_controls(self, parent_layout):
+        """Acceleration of the whole body (Whole body selection), in the length unit per s^2."""
+        self.acceleration_group = QtWidgets.QGroupBox("Acceleration of the whole body (gravity: Y = -9.81 m/s²)")
+        layout = QtWidgets.QVBoxLayout(self.acceleration_group)
+        self.acceleration_spinboxes = {}
+        for axis in ["X", "Y", "Z"]:
+            spinbox = ScientificDoubleSpinBox()
+            spinbox.setRange(-1e12, 1e12)
+            spinbox.setPrefix(f"{axis}: ")
+            self.acceleration_spinboxes[axis] = spinbox
+            layout.addWidget(spinbox)
+        self.acceleration_group.hide()
+        parent_layout.addWidget(self.acceleration_group)
+
     def create_buttons(self, parent_layout):
         """Create control buttons"""
         layout = QtWidgets.QHBoxLayout()
@@ -1866,6 +1985,17 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         """Handle selection mode changes"""
         mode_text = self.selection_combo.currentText()
         self.parent.highlight_mode = self.SELECTION_MODES[mode_text]
+        body = self.parent.highlight_mode == "body"
+        types = [t for t in self.LOAD_TYPES if (t in self.BODY_LOAD_TYPES) == body]
+        if [self.load_type.itemText(i) for i in range(self.load_type.count())] != types:
+            current = self.load_type.currentText()
+            self.load_type.blockSignals(True)
+            self.load_type.clear()
+            self.load_type.addItems(types)
+            if current in types:
+                self.load_type.setCurrentText(current)
+            self.load_type.blockSignals(False)
+            self._on_load_type_changed(self.load_type.currentText())
         node_mode = self.parent.highlight_mode == "node"
         if hasattr(self, "box_select_button"):
             self.box_select_button.setVisible(node_mode)
@@ -1898,6 +2028,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         
         self.force_group.setVisible(config.get("show_force", False))
         self.torque_group.setVisible(config.get("show_torque", False))
+        self.acceleration_group.setVisible(config.get("show_acceleration", False))
         
         self.adjustSize()
 
@@ -1917,13 +2048,16 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
 
     def applied_rows(self):
         """(text, key) per applied support and load, named as in the TopOpt expressions (Support1.., Load1..)."""
-        unit = self.parent.settings.get_force_unit_string()
+        s = self.parent.settings
         rows = [(f"Support{i + 1}: {c['type']}, {bc_extent(c)}", ('constraint', i))
                 for i, c in enumerate(self.parent.constraint_data)]
         for i, f in enumerate(self.parent.force_data):
-            what = (f"Torque {f.get('torque', 0.0):+.4g} {unit}·m" if f.get('type') == 'torque' else
-                    f"Force ({f.get('force_x', 0.0):+.4g}, {f.get('force_y', 0.0):+.4g}, {f.get('force_z', 0.0):+.4g}) {unit}")
+            fx, fy, fz = (s.display("force", f.get(k, 0.0)) for k in ("force_x", "force_y", "force_z"))
+            what = (f"Torque {s.display('torque', f.get('torque', 0.0)):+.4g} {s.unit('torque')}"
+                    if f.get('type') == 'torque' else f"Force ({fx:+.4g}, {fy:+.4g}, {fz:+.4g}) {s.unit('force')}")
             rows.append((f"Load{i + 1}: {what}, {bc_extent(f)}", ('force', i)))
+        if any(self.body_acceleration_display()):
+            rows.append((f"Acceleration: whole body, {self.acceleration_text()}", ('body', 0)))
         return rows
 
     def refresh_applied_list(self):
@@ -1937,6 +2071,9 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
             self.parent.message_text.append("Select a support or load in the Applied list to delete it.")
             return
         for kind, i in sorted(keys, key=lambda k: k[1], reverse=True):
+            if kind == 'body':
+                self.parent.body_force = {"X": 0.0, "Y": 0.0, "Z": 0.0}
+                continue
             del (self.parent.constraint_data if kind == 'constraint' else self.parent.force_data)[i]
         self.redraw_loads()
         self.parent.refresh_loads_state()
@@ -1962,6 +2099,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
                                       fd.get('cyl_radius'))
             else:
                 self._rebuild_force_visualization(fd)
+        self.visualize_body_force()
         p.update_highlights()
         p.plotter.render()
 
@@ -1977,9 +2115,8 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         return selected_triangles
 
     def convert_forces_to_base_units(self, forces):
-        """Convert forces from current units to base units"""
-        
-        return forces
+        """Forces typed in the current units, in N."""
+        return {axis: self.parent.settings.si("force", value) for axis, value in forces.items()}
 
     def get_force_values(self):
         """Get force values from spinboxes"""
@@ -2033,9 +2170,9 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.parent.force_data.append(entry)
         self._rebuild_force_visualization(entry)
         self._clear_selected_points()
-        force_unit = self.parent.settings.get_force_unit_string()
+        force_unit = self.parent.settings.unit("force")
         self.parent.message_text.append(
-            f"Applied force ({f['X']:+.4g}, {f['Y']:+.4g}, {f['Z']:+.4g}) {force_unit} (total) to "
+            f"Applied force ({forces['X']:+.4g}, {forces['Y']:+.4g}, {forces['Z']:+.4g}) {force_unit} (total) to "
             f"{len(points)} node(s) and {len(regions)} box selection(s).")
         self.parent.update_LivVar('structural_loads.forces_applied', True)
         self.clear_force_inputs()
@@ -2149,7 +2286,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.visualize_force_arrows(selected_triangles, norm, unit_direction, "red", "Resultant", label_value)
 
         self.store_force_data(selected_triangles, converted_forces)
-        self.update_force(selected_triangles, [f"Resultant: {label_value:+.1f}"])
+        self.update_force(selected_triangles, [f"Resultant: {self.parent.settings.display('force', label_value):+.4g}"])
 
     def _rebuild_force_visualization(self, force_data):
         """Rebuild visualization for a force data entry"""
@@ -2203,7 +2340,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.parent.update_highlights()
         
         #Show success message
-        force_unit = self.parent.settings.get_force_unit_string()
+        force_unit = self.parent.settings.unit("force")
         force_components = ", ".join(applied_forces)
         self.parent.message_text.append(
             f"Applied forces ({force_components}) {force_unit} to {len(selected_triangles)} triangles."
@@ -2250,7 +2387,7 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         if not selected_triangles:
             return
 
-        torque_value = self.torque_magnitude_spin.value()
+        torque_value = self.parent.settings.si("torque", self.torque_magnitude_spin.value())
         if abs(torque_value) < 1e-12:
             QtWidgets.QMessageBox.warning(self, "Zero Torque", "Please enter a non-zero torque value.")
             return
@@ -2296,10 +2433,9 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         self.redraw_loads()
 
         # Message and state update
-        force_unit = self.parent.settings.get_force_unit_string()
         self.parent.message_text.append(
-            f"Applied torque ({torque_value:+.1f} {force_unit}·m) to {len(selected_triangles)} triangles ({surface_type.lower()})"
-        )
+            f"Applied torque ({self.torque_magnitude_spin.value():+.4g} {self.parent.settings.unit('torque')}) to "
+            f"{len(selected_triangles)} triangles ({surface_type.lower()})")
         self.parent.update_LivVar('structural_loads.forces_applied', True)
         self.torque_magnitude_spin.setValue(0)
         self.parent.notify_display_options_update()
@@ -2362,8 +2498,8 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
         # Text label
         text_offset = model_size * 0.05
         text_pos = axis_point + perp1 * text_offset
-        force_unit = self.parent.settings.get_force_unit_string()
-        torque_text = f"{torque_value:+.1f} {force_unit}·m"
+        s = self.parent.settings
+        torque_text = f"{s.display('torque', torque_value):+.4g} {s.unit('torque')}"
         if self.show_load_values:
             text_actor = plotter.add_point_labels(
                 [text_pos], [torque_text],
@@ -2417,8 +2553,8 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
             text_pos = arrow_tip.tolist()
 
             # Create and add text
-            force_unit = self.parent.settings.get_force_unit_string()
-            force_text = f"{force_value:+.1f} {force_unit}"
+            s = self.parent.settings
+            force_text = f"{s.display('force', force_value):+.4g} {s.unit('force')}"
 
             text_actor = self.parent.plotter.add_point_labels(
                 [text_pos], [force_text],
@@ -2549,10 +2685,92 @@ class StructuralLoadsWindow(QtWidgets.QDialog):
     
     def update_units(self):
         """Update force spinbox prefixes and units."""
-        force_unit = self.parent.settings.get_force_unit_string()
+        s = self.parent.settings
         for axis, spinbox in self.force_spinboxes.items():
             spinbox.setPrefix(f"{axis}: ")
-            spinbox.setSuffix(f" {force_unit}")
+            spinbox.setSuffix(f" {s.unit('force')}")
+        self.torque_magnitude_spin.setSuffix(f" {s.unit('torque')}")
+        unit = s.unit("acceleration")
+        self.acceleration_group.setTitle(
+            f"Acceleration of the whole body (gravity: Y = {s.display('acceleration', -9.81):.4g} {unit})")
+        for spinbox, value in zip(self.acceleration_spinboxes.values(), self.body_acceleration_display()):
+            spinbox.setSuffix(f" {unit}")
+            spinbox.setValue(value)
+        self.refresh_applied_list()
+
+    # ---- the whole-body acceleration (parent.body_force, m/s^2; the project's body_force entry)
+    BODY_FORCE_SCALE_FACTOR = 0.25   # arrow length as a fraction of model size
+    BODY_FORCE_COLOR = "green"
+
+    def body_acceleration_display(self):
+        """The applied acceleration (X, Y, Z) in the current units (zeros if none)."""
+        bf = getattr(self.parent, "body_force", None) or {}
+        return [self.parent.settings.display("acceleration", float(bf.get(a, 0.0))) for a in ("X", "Y", "Z")]
+
+    def acceleration_text(self):
+        """'9.81 m/s² in -Y' (one axis) or '(ax, ay, az) m/s²', in the current units."""
+        unit = self.parent.settings.unit("acceleration")
+        values = self.body_acceleration_display()
+        nonzero = [(a, v) for a, v in zip("XYZ", values) if v]
+        if len(nonzero) == 1:
+            a, v = nonzero[0]
+            return f"{abs(v):.4g} {unit} in {'+' if v > 0 else '-'}{a}"
+        return f"({values[0]:+.4g}, {values[1]:+.4g}, {values[2]:+.4g}) {unit}"
+
+    def apply_acceleration(self):
+        """Apply the acceleration (entered in the current units, stored in m/s^2) to the whole body."""
+        s = self.parent.settings
+        values = {a: s.si("acceleration", spin.value()) for a, spin in self.acceleration_spinboxes.items()}
+        if not any(values.values()):
+            QtWidgets.QMessageBox.warning(self, "No acceleration",
+                                          "Enter a nonzero acceleration (gravity: Y = -9.81 m/s²). To remove an "
+                                          "applied acceleration, delete it in the Applied list.")
+            return
+        self.parent.body_force = values
+        self.visualize_body_force()
+        self.parent.message_text.append(f"Acceleration applied to the whole body: {self.acceleration_text()}")
+        self.parent.update_LivVar('structural_loads.body_force', True)
+        self.parent.notify_display_options_update()
+
+    def clear_body_force_actors(self):
+        """Remove any previously drawn acceleration arrow/label actors."""
+        for name in list(getattr(self.parent, "body_force_actors", [])):
+            try:
+                self.parent.plotter.remove_actor(name, reset_camera=False)
+            except Exception:
+                pass
+        self.parent.body_force_actors = []
+
+    def visualize_body_force(self):
+        """One arrow through the model centre for the whole-body acceleration (none if there is none)."""
+        self.clear_body_force_actors()
+        bf = getattr(self.parent, "body_force", None) or {}
+        vec = np.array([bf.get("X", 0.0), bf.get("Y", 0.0), bf.get("Z", 0.0)], dtype=float)
+        magnitude = float(np.linalg.norm(vec))
+        bounds = self.parent.plotter.bounds
+        if magnitude <= 0.0 or not bounds:
+            self.parent.plotter.render()
+            return
+        model_size = max(bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4]) or 1.0
+        arrow_scale = model_size * self.BODY_FORCE_SCALE_FACTOR
+        centre = np.array([0.5 * (bounds[0] + bounds[1]), 0.5 * (bounds[2] + bounds[3]),
+                           0.5 * (bounds[4] + bounds[5])])
+        unit_dir = vec / magnitude
+        tail = centre - unit_dir * (arrow_scale / 2.0)
+        arrows = pv.PolyData(np.array([tail]))
+        arrows["vectors"] = np.array([unit_dir * arrow_scale])
+        glyph = arrows.glyph(orient="vectors", scale="vectors", factor=1.0)
+        self.parent.plotter.add_mesh(glyph, color=self.BODY_FORCE_COLOR, name="body_force_arrow",
+                                     show_scalar_bar=False, pickable=False)
+        self.parent.body_force_actors.append("body_force_arrow")
+        s = self.parent.settings
+        self.parent.plotter.add_point_labels(
+            [(tail + unit_dir * arrow_scale).tolist()],
+            [f"Acceleration: {s.display('acceleration', magnitude):.3g} {s.unit('acceleration')}"],
+            name="body_force_label", font_size=12, text_color=self.BODY_FORCE_COLOR, shape=None,
+            show_points=False, always_visible=True)
+        self.parent.body_force_actors.append("body_force_label")
+        self.parent.plotter.render()
 #---------------------------------------------------------------------------
 class ThermalLoadsWindow(QtWidgets.QDialog):
     ARROW_THRESHOLD = 25
@@ -2579,8 +2797,7 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
             "label": "Temp",
             "type_name": "fixed_temperature",
             "default_value": 300,
-            "range": (0, 2000),
-            "decimals": 1,
+            "range": (-500, 5000),            # in the temperature unit: °C and °F go below zero
             "arrow_direction": "inward"  # Special handling for temperature
         },
         "Heat Flux": {
@@ -2594,8 +2811,7 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
             "label": "Heat Flux",
             "type_name": "heat_flux",
             "default_value": 1000,
-            "range": (-1e6, 1e6),
-            "decimals": 1,
+            "range": (-1e12, 1e12),
             "arrow_direction": "outward"
         },
         "Total Heat": {
@@ -2610,7 +2826,6 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
             "type_name": "total_heat",
             "default_value": 100,
             "range": (-1e6, 1e6),
-            "decimals": 1,
             "arrow_direction": "outward"
         }
     }
@@ -2652,7 +2867,7 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
         self.create_thermal_groups(layout)
         self.create_buttons(layout)
         self.applied_list = add_applied_list(self, layout, self.delete_thermal_loads)
-        self.refresh_applied_list()
+        self.update_units()
 
     def create_selection_control(self, parent_layout):
         """Create selection mode control"""
@@ -2695,14 +2910,13 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
 
     def create_temperature_group(self):
         """Create temperature input group"""
-        temp_unit = self.parent.settings.get_temperature_unit_symbol()
         config = self.THERMAL_TYPES["Temperature"]
         
         group = QtWidgets.QGroupBox("Temperature")
         layout = QtWidgets.QVBoxLayout(group)
         
         value_layout = QtWidgets.QHBoxLayout()
-        value_layout.addWidget(QtWidgets.QLabel(f"Temperature ({temp_unit})"))
+        value_layout.addWidget(QtWidgets.QLabel("Temperature"))
         
         self.temp_value_spin = self.create_spinbox(config)
         value_layout.addWidget(self.temp_value_spin)
@@ -2712,14 +2926,13 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
 
     def create_heat_flux_group(self):
         """Create heat flux input group"""
-        length_unit = self.parent.settings.get_length_unit_string()
         config = self.THERMAL_TYPES["Heat Flux"]
         
         group = QtWidgets.QGroupBox("Heat Flux")
         layout = QtWidgets.QVBoxLayout(group)
         
         value_layout = QtWidgets.QHBoxLayout()
-        value_layout.addWidget(QtWidgets.QLabel(f"Heat Flux (W/{length_unit}²)"))
+        value_layout.addWidget(QtWidgets.QLabel("Heat Flux"))
         
         self.heat_flux_value_spin = self.create_spinbox(config)
         value_layout.addWidget(self.heat_flux_value_spin)
@@ -2745,10 +2958,9 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
 
     def create_spinbox(self, config):
         """Create a spinbox with configuration"""
-        spinbox = QtWidgets.QDoubleSpinBox()
+        spinbox = ScientificDoubleSpinBox()          # any number, as typed (a flux in W/mm² is small)
         spinbox.setRange(*config["range"])
         spinbox.setValue(config["default_value"])
-        spinbox.setDecimals(config["decimals"])
         return spinbox
 
     def create_buttons(self, parent_layout):
@@ -2892,8 +3104,9 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
     def get_spinbox_value(self, config):
         """Get value from the appropriate spinbox"""
         field_name = config["value_field"]
-        spinbox = getattr(self, field_name)
-        return spinbox.value()
+        value, s = getattr(self, field_name).value(), self.parent.settings
+        return {"temperature": s.kelvin, "heat_flux": lambda v: s.si("heat_flux", v)}.get(
+            config["data_key"], float)(value)                          # stored in K, W/m², W
 
     def store_thermal_data(self, selected_triangles, value, config):
         """Store thermal load data"""
@@ -3040,14 +3253,13 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
         """Format text display based on thermal type"""
         label = config["label"]
         
+        s = self.parent.settings
         if label == "Temp":
-            temp_unit = self.parent.settings.get_temperature_unit_symbol()
-            return f"{value:.1f} {temp_unit}"
+            return f"{s.temperature(value):.6g} {s.get_temperature_unit_symbol()}"
         elif label == "Heat Flux":
-            length_unit = self.parent.settings.get_length_unit_string()
-            return f"{value:.1f} W/{length_unit}²"
+            return f"{s.display('heat_flux', value):.4g} {s.unit('heat_flux')}"
         else:  # Total Heat
-            return f"{value:.1f} W"
+            return f"{value:.4g} W"
 
     def clear_selection(self, selected_triangles):
         """Clear selection after applying thermal load"""
@@ -3125,157 +3337,13 @@ class ThermalLoadsWindow(QtWidgets.QDialog):
         self.parent.notify_display_options_update()
 
     def update_units(self):
-        """Update thermal spinbox prefixes and units."""
-        temp_unit = self.parent.settings.get_temperature_unit_symbol()
-        length_unit = self.parent.settings.get_length_unit_string()
-        
-        # Update temperature spinbox
-        self.temp_value_spin.setPrefix(f"Temperature ({temp_unit}): ")
-        self.temp_value_spin.setSuffix(f" {temp_unit}")
-        
-        # Update heat flux spinbox
-        self.heat_flux_value_spin.setPrefix(f"Heat Flux (W/{length_unit}²): ")
-        self.heat_flux_value_spin.setSuffix(f" W/{length_unit}²")
-        
-        # Update total heat spinbox
-        self.total_heat_value_spin.setPrefix("Total Heat (W): ")
+        """Units of the inputs and of the Applied list (the stored loads are in K, W/m² and W)."""
+        s = self.parent.settings
+        self.temp_value_spin.setSuffix(f" {s.get_temperature_unit_symbol()}")
+        self.heat_flux_value_spin.setSuffix(f" {s.unit('heat_flux')}")
         self.total_heat_value_spin.setSuffix(" W")
+        self.refresh_applied_list()
 #---------------------------------------------------------------------------
-class BodyForceWindow(QtWidgets.QDialog):
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setWindowTitle("Body Force")
-        self.setFixedSize(260, 140)
-        self.parent = parent
-
-        # Ensure parent has storage
-        if not hasattr(self.parent, "body_force"):
-            self.parent.body_force = {"X": 0.0, "Y": 0.0, "Z": 0.0}
-        if not hasattr(self.parent, "body_force_actors"):
-            self.parent.body_force_actors = []
-
-        layout = QtWidgets.QVBoxLayout(self)
-        form_layout = QtWidgets.QFormLayout()
-        self.x_edit = QtWidgets.QLineEdit(str(self.parent.body_force.get("X", 0.0)))
-        self.y_edit = QtWidgets.QLineEdit(str(self.parent.body_force.get("Y", 0.0)))
-        self.z_edit = QtWidgets.QLineEdit(str(self.parent.body_force.get("Z", 0.0)))
-        form_layout.addRow("X (m/s^2):", self.x_edit)
-        form_layout.addRow("Y (m/s^2):", self.y_edit)
-        form_layout.addRow("Z (m/s^2):", self.z_edit)
-        layout.addLayout(form_layout)
-
-        btn_layout = QtWidgets.QHBoxLayout()
-        apply_btn = QtWidgets.QPushButton("Apply")
-        apply_btn.clicked.connect(self.apply_body_force)
-        clear_btn = QtWidgets.QPushButton("Clear")
-        clear_btn.clicked.connect(self.clear_body_force)
-        close_btn = QtWidgets.QPushButton("Close")
-        close_btn.clicked.connect(self.close)
-        btn_layout.addWidget(apply_btn)
-        btn_layout.addWidget(clear_btn)
-        btn_layout.addWidget(close_btn)
-        layout.addLayout(btn_layout)
-
-    def apply_body_force(self):
-        try:
-            ax = float(self.x_edit.text())
-            ay = float(self.y_edit.text())
-            az = float(self.z_edit.text())
-        except ValueError:
-            QtWidgets.QMessageBox.warning(self, "Input Error", "Please enter valid numbers for X, Y, Z.")
-            return
-
-        self.parent.body_force = {"X": ax, "Y": ay, "Z": az}
-        self.visualize_body_force(ax, ay, az)
-        self.parent.message_text.append(
-            f"Body force set: [{ax:.3f}, {ay:.3f}, {az:.3f}] m/s²"
-        )
-        self.parent.update_LivVar('structural_loads.body_force', True)
-        self.parent.set_sidebar_icon("Structural Loads", "check")
-        self.parent.set_sidebar_icon("Analysis", "arrow")
-        self.close()
-
-    def clear_body_force(self):
-        """Remove the body force (zero acceleration) and its arrow."""
-        self.parent.body_force = {"X": 0.0, "Y": 0.0, "Z": 0.0}
-        for edit in (self.x_edit, self.y_edit, self.z_edit):
-            edit.setText("0.0")
-        self.clear_body_force_actors()
-        self.parent.plotter.render()
-        self.parent.LivVar['structural_loads']['body_force'] = False
-        self.parent.refresh_loads_state()
-        self.parent.message_text.append("Body force cleared.")
-        self.close()
-
-    BODY_FORCE_SCALE_FACTOR = 0.25   # arrow length as a fraction of model size
-    BODY_FORCE_COLOR = "green"
-
-    def clear_body_force_actors(self):
-        """Remove any previously drawn body-force arrow/label actors."""
-        for name in list(getattr(self.parent, "body_force_actors", [])):
-            try:
-                self.parent.plotter.remove_actor(name, reset_camera=False)
-            except Exception:
-                pass
-        self.parent.body_force_actors = []
-
-    def visualize_body_force(self, ax, ay, az):
-        """Draw a single arrow through the model centre showing the body-force vector.
-
-        A body force acts on the whole domain, so it is drawn once at the centre of
-        the model rather than per-face like the surface tractions in
-        StructuralLoadsWindow.
-        """
-        self.clear_body_force_actors()
-
-        vec = np.array([ax, ay, az], dtype=float)
-        magnitude = float(np.linalg.norm(vec))
-        if magnitude <= 0.0:
-            self.parent.plotter.render()
-            return
-
-        bounds = self.parent.plotter.bounds
-        if not bounds:
-            return
-        model_size = max(bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4])
-        if model_size <= 0:
-            model_size = 1.0
-        arrow_scale = model_size * self.BODY_FORCE_SCALE_FACTOR
-
-        centre = np.array([
-            0.5 * (bounds[0] + bounds[1]),
-            0.5 * (bounds[2] + bounds[3]),
-            0.5 * (bounds[4] + bounds[5]),
-        ])
-        unit_dir = vec / magnitude
-        tail = centre - unit_dir * (arrow_scale / 2.0)
-
-        arrows = pv.PolyData(np.array([tail]))
-        arrows["vectors"] = np.array([unit_dir * arrow_scale])
-        glyph = arrows.glyph(orient="vectors", scale="vectors", factor=1.0)
-
-        arrow_name = "body_force_arrow"
-        self.parent.plotter.add_mesh(
-            glyph, color=self.BODY_FORCE_COLOR, name=arrow_name, show_scalar_bar=False
-        )
-        self.parent.body_force_actors.append(arrow_name)
-
-        label_name = "body_force_label"
-        tip = tail + unit_dir * arrow_scale
-        self.parent.plotter.add_point_labels(
-            [tip.tolist()],
-            [f"Body force: {magnitude:.3g} m/s²"],
-            name=label_name,
-            font_size=12,
-            text_color=self.BODY_FORCE_COLOR,
-            shape=None,
-            show_points=False,
-            always_visible=True,
-        )
-        self.parent.body_force_actors.append(label_name)
-
-        self.parent.plotter.render()
-#--------------------------------------------------------------------------
 class AnalysisWindow(QtWidgets.QDialog):
     def __init__(self, parent):
         super().__init__(parent)
@@ -3321,11 +3389,12 @@ class AnalysisWindow(QtWidgets.QDialog):
         # Zero-strain Temperature
         temp_layout = QtWidgets.QHBoxLayout()
         zero_label = QtWidgets.QLabel("Zero-strain T:")
-        zero_label.setToolTip("Stress-free temperature for Thermo-Structural Analysis, in the unit of the thermal loads")
+        zero_label.setToolTip("Stress-free temperature for Thermo-Structural Analysis, in the temperature unit (Units)")
         temp_layout.addWidget(zero_label)
         self.temp_spin = QtWidgets.QDoubleSpinBox()
-        self.temp_spin.setRange(0, 1000)
+        self.temp_spin.setRange(-500, 5000)
         self.temp_spin.setValue(300)
+        self.temp_spin.setSuffix(f" {parent.settings.get_temperature_unit_symbol()}")
         temp_layout.addWidget(self.temp_spin)
         layout.addLayout(temp_layout)
         
@@ -3395,7 +3464,8 @@ class AnalysisWindow(QtWidgets.QDialog):
         # the analysis buttons fail later with "no attribute elemArray".
         try:
             mesher = HexMesher()
-            mesher.createMeshFromSTLFile(self.parent.stl_geom.file_path, self.elements_spin.value())
+            mesher.createMeshFromSTLFile(self.parent.stl_geom.file_path, self.elements_spin.value(),
+                                         units.METRES_PER_STL_UNIT[getattr(self.parent, "stl_unit", "m")])
             mesher.createEdofMatStructural()
             mesher.createEdofMatThermal()
         except Exception as e:
@@ -3544,10 +3614,9 @@ class AnalysisWindow(QtWidgets.QDialog):
 
     def visualize_colored_mesh(self, visualization_type="structural"):
         """Mesh visualization showing nodes as colored spheres for boundary conditions"""
-        # Clear actors except geometry info
+        # Clear the actors
         for name in list(self.parent.plotter.actors.keys()):
-            if name != 'geometry_info':
-                self.parent.plotter.remove_actor(name, reset_camera=False)
+            self.parent.plotter.remove_actor(name, reset_camera=False)
 
         mesh = self.parent.hex_mesh
 
@@ -3873,9 +3942,9 @@ class AnalysisWindow(QtWidgets.QDialog):
                 mesh=mesh, mat_prop=full_mat, structural_bc=bc, thermal_bc=thermal_bc, solver=self.get_solver(),
                 dsolver=getattr(self.parent, 'dsolver', None), rtol=1e-8,
                 elem_body_force=gui_elem_body_force(self.parent, mesh, full_mat),
-                thermoElasticReferenceTemperature=self.temp_spin.value())
-            self.parent.message_text.append(
-                f"Starting thermo-structural analysis (zero-strain temperature {self.temp_spin.value():g})...")
+                thermoElasticReferenceTemperature=self.parent.settings.kelvin(self.temp_spin.value()))
+            self.parent.message_text.append(f"Starting thermo-structural analysis (zero-strain temperature "
+                                            f"{self.temp_spin.value():g} {self.parent.settings.get_temperature_unit_symbol()})...")
         else:
             fe_solver = hex_structural_fea.HexStructuralFEA(
                 mesh=mesh,
@@ -3904,6 +3973,7 @@ class AnalysisWindow(QtWidgets.QDialog):
             self.parent.plotter.remove_actor('axes_actor', reset_camera=False)
 
         scale_info = fe_solver.plot_deformation(plotter=self.parent.plotter)
+        field_in_units(self.parent, "Deformation")
         
         if scale_info:
             self.parent.message_text.append(scale_info)
@@ -3920,8 +3990,11 @@ class AnalysisWindow(QtWidgets.QDialog):
         self.parent.update_LivVar('analysis.structural', True)
         self.parent.update_LivVar('analysis.performed', True)
         
-        self.parent.message_text.append(f"Analysis complete. Max deformation: {fe_solver.max_deformation:.4e}")
-        self.parent.message_text.append(f"Max von Mises stress: {np.max(fe_solver.vonMisesStress):.4e}")
+        s = self.parent.settings
+        self.parent.message_text.append(f"Analysis complete. Max deformation: "
+                                        f"{s.display('length', float(fe_solver.max_deformation)):.4g} {s.unit('length')}")
+        self.parent.message_text.append(f"Max von Mises stress: "
+                                        f"{s.display('stress', float(np.max(fe_solver.vonMisesStress))):.4g} {s.unit('stress')}")
         self.refresh_result_buttons()
 
     def run_thermal_analysis(self):
@@ -3987,6 +4060,7 @@ class AnalysisWindow(QtWidgets.QDialog):
         
         # Use thermal FEA's built-in plot_temperature method
         temp_info = fe_solver.plot_temperature(plotter=self.parent.plotter)
+        field_in_units(self.parent, "Temperature")
         if temp_info:
             self.parent.message_text.append(temp_info)
         
@@ -3996,7 +4070,9 @@ class AnalysisWindow(QtWidgets.QDialog):
         
         # Success messages
         self.parent.message_text.append("Thermal analysis complete.")
-        self.parent.message_text.append(f"Temperature range: {np.min(temperature_solution):.2f} - {np.max(temperature_solution):.2f} K")
+        s = self.parent.settings
+        self.parent.message_text.append(f"Temperature range: {s.temperature(np.min(temperature_solution)):.2f} - "
+                                        f"{s.temperature(np.max(temperature_solution)):.2f} {s.get_temperature_unit_symbol()}")
         self.refresh_result_buttons()
 
     def process_thermal_boundary_conditions(self, mesh, thermal_loads, boundary_nodes, boundary_points, tolerance):
@@ -4013,18 +4089,15 @@ class AnalysisWindow(QtWidgets.QDialog):
             fixed_temp_nodes.extend(affected_nodes)
             fixed_temp_values.extend([temp_load['temperature']] * len(affected_nodes))
         
-        # Process heat flux BCs - SURFACE ONLY. The flux is entered per display area (W/unit^2); the total heat is
-        # flux x (area of the picked STL triangles), shared equally by the face's nodes like Total Heat.
-        settings = getattr(self.parent, "settings", None)
-        units_per_m = settings.unit_conversions["length"][settings.unit_system] if settings else 1.0
+        # Process heat flux BCs - SURFACE ONLY. The total heat is flux (W/m^2) x (area of the picked STL triangles,
+        # m^2), shared equally by the face's nodes like Total Heat.
         tri_areas = np.asarray(self.parent.stl_geom.tri_areas)
         for heat_load in thermal_loads.get('heat_sources', []):
             affected_nodes = self.map_triangles_to_thermal_nodes(
                 heat_load['triangles'], boundary_nodes, boundary_points, tolerance
             )
             if affected_nodes:
-                total_heat = heat_flux_total(heat_load['heat_flux'], tri_areas[np.asarray(heat_load['triangles'])],
-                                             units_per_m)
+                total_heat = heat_flux_total(heat_load['heat_flux'], tri_areas[np.asarray(heat_load['triangles'])])
                 heat_per_node = total_heat / len(affected_nodes)
                 for node_id in affected_nodes:
                     thermal_force[node_id] += heat_per_node
@@ -4643,8 +4716,6 @@ class TopOptOptionsWindow(QtWidgets.QDialog):
         
         # FIX: Update UI state 
         self.parent.update_LivVar('topopt.options_defined', True)
-        self.parent.set_sidebar_icon("TopOpt Options", "check")
-        self.parent.set_sidebar_icon("TopOpt Execute", "arrow")
         self.parent.message_text.append(f"TopOpt options applied successfully. Options stored: {len(constraints)} categories")
         
         # ADD DEBUG: Print the LivVar state to verify
@@ -4705,10 +4776,9 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.log_line.connect(self.formulation.log_view.appendPlainText, QtCore.Qt.QueuedConnection)
 
         if hasattr(self.parent, "fe_solver") and self.parent.fe_solver is not None:
-            # Clear all actors except geometry info
+            # Clear the actors
             for name in list(self.parent.plotter.actors.keys()):
-                if name != 'geometry_info':
-                    self.parent.plotter.remove_actor(name, reset_camera=False)
+                self.parent.plotter.remove_actor(name, reset_camera=False)
             # Show mesh
             self.parent.fe_solver.plot_mesh(plotter=self.parent.plotter)
             self.parent.plotter.render()
@@ -5013,15 +5083,8 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         """
     
         try:
-            # Store geometry_info actor if it exists
-            geometry_info_actor = None
-            if 'geometry_info' in self.parent.plotter.actors:
-                geometry_info_actor = self.parent.plotter.actors['geometry_info']
-            
-            # Clear all actors except geometry_info
             for name in list(self.parent.plotter.actors.keys()):
-                if name != 'geometry_info':
-                    self.parent.plotter.remove_actor(name, reset_camera=False)
+                self.parent.plotter.remove_actor(name, reset_camera=False)
             
             # Add the mesh directly (no FEA solver calls - pure OpenGL)
             self.parent.plotter.add_mesh(
@@ -5043,21 +5106,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
                 }
             )
             
-            # Add iteration text
-            self.parent.plotter.add_text(
-                f"Iteration {iteration + 1}",
-                position='upper_edge',
-                font_size=12,
-                color='black',
-                font='arial'
-            )
-            
-            # Restore geometry_info actor if it existed
-            if geometry_info_actor:
-                if 'geometry_info' in self.parent.plotter.actors and self.parent.plotter.actors['geometry_info'] != geometry_info_actor:
-                    self.parent.plotter.remove_actor('geometry_info', reset_camera=False)
-                self.parent.plotter.add_actor(geometry_info_actor, name='geometry_info')
-            
+            # the iteration is in the info bar above the view (MainWindow.show_run_iteration)
             # Render the updated scene
             self.parent.plotter.render()
        
@@ -5107,10 +5156,6 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             self.parent.message_text.append(f"Method: {self.spec.method.name}")
             self.parent.message_text.append(f"Final objective: {final_objective:.3g}, Volume fraction: {final_volume:.3f}")
             
-            self.parent.update_LivVar('topopt.structural_performed', True)
-            self.parent.set_sidebar_icon("TopOpt Execute", "check")
-            self.parent.set_sidebar_icon("TopOpt Postprocess", "arrow")
-            
             self.parent.topopt_results = {
                 'method': self.spec.method.name,
                 'spec': self.spec.to_dict(),
@@ -5123,13 +5168,15 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
                 'displacement': u,
                 'fe_solver': fe_solver
             }
-            
+            self.parent.update_LivVar('topopt.structural_performed', True)      # after the results: the sidebar shows them
+
             self.visualize_optimized_topology(fe_solver)
 
             # Evaluate the optimized design (stresses / temperatures on the solid region) for the log and for
             # Display Options -> Geometry "TopOpt" (Deformation, Von Mises stress, Temperature).
             try:
-                summary = final_design_summary(fe_solver, self.physics)
+                summary = final_design_summary(fe_solver, self.physics, unit_system=self.parent.settings.unit_system,
+                                               temperature_unit=self.parent.settings.temperature_unit)
                 self.parent.topopt_results['design_summary'] = summary
                 self.parent.topopt_results['physics'] = self.physics
                 for line in summary['lines']:
@@ -5258,7 +5305,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             fe_solver = ThermoStructuralFEA(mesh=mesh_processed, mat_prop=mat_prop, structural_bc=structural_bc,
                                             thermal_bc=thermal_bc, solver=solver, rtol=1e-8,
                                             elem_body_force=body_force,
-                                            thermoElasticReferenceTemperature=self.formulation.reference_temperature)
+                                            thermoElasticReferenceTemperature=self.parent.settings.kelvin(self.formulation.reference_temperature))
         self.physics = physics
         return fe_solver, physics, selections
 
@@ -5294,27 +5341,9 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
     
     def visualize_optimized_topology(self, fe_solver):
         """Visualize the optimized topology"""
-        # Store geometry_info if exists
-        geometry_info_actor = None
-        if 'geometry_info' in self.parent.plotter.actors:
-            geometry_info_actor = self.parent.plotter.actors['geometry_info']
-        
-        # Clear all actors except geometry_info
         for name in list(self.parent.plotter.actors.keys()):
-            if name != 'geometry_info':
-                self.parent.plotter.remove_actor(name, reset_camera=False)
-        
-        # Plot final optimized mesh
+            self.parent.plotter.remove_actor(name, reset_camera=False)
         fe_solver.plot_mesh(plotter=self.parent.plotter)
-        
-        # Force restore geometry_info by re-adding it
-        if geometry_info_actor:
-            # Remove any conflicting actor with same name
-            if 'geometry_info' in self.parent.plotter.actors and self.parent.plotter.actors['geometry_info'] != geometry_info_actor:
-                self.parent.plotter.remove_actor('geometry_info', reset_camera=False)
-            # Re-add the original geometry_info actor
-            self.parent.plotter.add_actor(geometry_info_actor, name='geometry_info')
-        
         self.parent.plotter.render()
         self.parent.message_text.append("Optimized topology visualized")
     
@@ -5416,9 +5445,10 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         stl_path = self.parent.stl_geom.file_path
         vtu_path = result_file(self.parent, ".vtu")
 
+        scale = units.METRES_PER_STL_UNIT[getattr(self.parent, "stl_unit", "m")]       # the design (VTU) is in metres
         try:
             # clean(): merge the STL's per-triangle duplicate vertices, so the Boolean operation sees one closed volume
-            design_domain_stl = pv.read(stl_path).clean().triangulate().compute_normals()
+            design_domain_stl = pv.read(stl_path).scale(scale).clean().triangulate().compute_normals()
             vtu = pv.read(vtu_path)
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "File Error", f"Could not load STL/VTU: {e}")
@@ -5469,10 +5499,9 @@ class TopOptResultsWindow(QtWidgets.QDialog):
                     "The part is saved, but check it before use: the design-domain STL may not match the mesh, or "
                     "the recovery removed or kept too much material.")
 
-        # Remove only mesh actors, keep geometry info
+        # Clear the actors
         for name in list(self.parent.plotter.actors.keys()):
-            if name != "geometry_info":
-                self.parent.plotter.remove_actor(name, reset_camera=False)
+            self.parent.plotter.remove_actor(name, reset_camera=False)
 
         self.parent.plotter.add_mesh(optimized_topology_stl, color=MATERIAL_COLOR, opacity=1.0, name="Optimized STL")
         self.parent.plotter.reset_camera()
@@ -5482,9 +5511,9 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         # Save STL
         output_path = result_file(self.parent, "_optimized.stl")
         try:
-            optimized_topology_stl.save(output_path)
+            optimized_topology_stl.scale(1 / scale).save(output_path)      # in the unit of the loaded STL
             self.parent.message_text.append(f"Optimized STL saved: {output_path}")
-            self.parent.set_sidebar_icon("TopOpt Postprocess", "check")
+            self.parent.update_LivVar("topopt.exported", True)
         except Exception as e:
             self.parent.message_text.append(f"Failed to save optimized STL: {e}")
 
@@ -5549,12 +5578,10 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         tetmesh.createTetMeshFromSTLFile(stl_path, nElemsDesired=n_elems)
         self.parent.tetmesh = tetmesh
         
-        # Visualize tetmesh and keep geometry info
+        # Visualize tetmesh
         for name in list(self.parent.plotter.actors.keys()):
-            if name != "geometry_info":
-                self.parent.plotter.remove_actor(name, reset_camera=False)
+            self.parent.plotter.remove_actor(name, reset_camera=False)
         tetmesh.plot(plotter=self.parent.plotter)
-        self.parent.update_geometry_info_text()
 #----------------------------------------------------------------------------
 class DisplayOptionsWindow(QtWidgets.QDialog):
     def __init__(self, parent):
@@ -5709,20 +5736,22 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
         )
         if should_plot:
             for name in list(self.parent.plotter.actors.keys()):
-                if name != "geometry_info":
-                    self.parent.plotter.remove_actor(name, reset_camera=False)
+                self.parent.plotter.remove_actor(name, reset_camera=False)
 
         # Visualization logic
         if geometry_choice == "Mesh":
             if field_choice == "Deformation":
                 if hasattr(self.parent, "fe_solver") and self.parent.fe_solver:
                     self.parent.fe_solver.plot_deformation(plotter=self.parent.plotter)
+                    field_in_units(self.parent, field_choice)
             elif field_choice == "Von Mises stress":
                 if hasattr(self.parent, "fe_solver") and self.parent.fe_solver:
                     self.parent.fe_solver.plot_vonMisesStress(plotter=self.parent.plotter)
+                    field_in_units(self.parent, field_choice)
             elif field_choice == "Temperature":
                 if hasattr(self.parent, "thermal_fe_solver") and self.parent.thermal_fe_solver:
                     self.parent.thermal_fe_solver.plot_temperature(plotter=self.parent.plotter)
+                    field_in_units(self.parent, field_choice)
                 else:
                     QtWidgets.QMessageBox.warning(self, "Thermal Results Missing", "Please solve for thermal analysis first.")
             elif field_choice == "None":
@@ -5834,37 +5863,13 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
                     )
 
     def show_geometry_text(self, show):
-        if show:
-            if "geometry_info" not in self.parent.plotter.actors:
-                self.add_geometry_info_text()
-        else:
-            if "geometry_info" in self.parent.plotter.actors:
-                self.parent.plotter.remove_actor("geometry_info")
-
-    def add_geometry_info_text(self):
-        if not self.parent.stl_geom:
-            return
-        area, volume, _, _ = self.parent.stl_geom.compute_mass_properties()
-        bounds = self.parent.stl_geom.get_bounding_box()
-        length_unit = self.parent.settings.get_length_unit_string()
-        info_lines = [
-            f"Model: {os.path.basename(self.parent.stl_geom.file_path)}",
-            f"Volume: {volume:.2e} {length_unit}³",
-            f"Length: {bounds[1] - bounds[0]:.2e} {length_unit}" if bounds else "Length: N/A",
-            f"Surface Area: {area:.2e} {length_unit}²"
-        ]
-        self.parent.plotter.add_text(
-            "\n".join(info_lines),
-            position="upper_left",
-            font_size=12,
-            color="black",
-            name="geometry_info",
-            font="arial"
-        )
+        """The info bar above the 3D view (the part's file, size, volume and material)."""
+        self.parent.show_info_bar = show
+        self.parent.info_bar.setVisible(show and self.parent.stl_geom is not None)
 
     def set_geometry_transparency(self, opacity):
         for name, actor in self.parent.plotter.actors.items():
-            if name == "geometry_info" or not hasattr(actor, 'GetProperty'):
+            if not hasattr(actor, 'GetProperty'):
                 continue
             prop = actor.GetProperty()
             if hasattr(prop, 'SetOpacity'):
@@ -5939,7 +5944,7 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
         y_cut = bounds[2] + (bounds[3] - bounds[2]) * y_percent
         z_cut = bounds[4] + (bounds[5] - bounds[4]) * z_percent
         for name, actor in list(self.parent.plotter.actors.items()):
-            if name not in ["geometry_info"] and hasattr(actor, 'GetMapper'):
+            if hasattr(actor, 'GetMapper'):
                 if x_percent > 0:
                     self.parent.plotter.add_mesh_clip_plane(actor, normal=(-1, 0, 0), origin=(x_cut, 0, 0))
                 if y_percent > 0:
@@ -6169,10 +6174,12 @@ class ProjectsWindow(QtWidgets.QDialog):
                     }
                     
                     # Add value based on type
+                    # Temperatures in the temperature unit, heat fluxes in W/(length unit)² (the project format)
+                    s = self.parent.settings
                     if load_type == 'fixed_temps' and 'temperature' in load:
-                        cleaned_load['temperature'] = load['temperature']
+                        cleaned_load['temperature'] = s.temperature(load['temperature'])
                     elif load_type == 'heat_sources' and 'heat_flux' in load:
-                        cleaned_load['heat_flux'] = load['heat_flux']
+                        cleaned_load['heat_flux'] = s.display('heat_flux', load['heat_flux'])
                     elif load_type == 'total_heat_sources' and 'total_heat' in load:
                         cleaned_load['total_heat'] = load['total_heat']
                         
@@ -6190,6 +6197,7 @@ class ProjectsWindow(QtWidgets.QDialog):
         project_data = {
             'version': '2025.01',
             'stl_file_path': stl_rel_path,
+            'stl_unit': getattr(self.parent, "stl_unit", "m"),        # the unit the STL was read in
             'settings': {
                 'unit_system': self.parent.settings.unit_system,
                 'temperature_unit': self.parent.settings.temperature_unit,
@@ -6299,7 +6307,7 @@ class ProjectsWindow(QtWidgets.QDialog):
                 stl_path_full = os.path.join(os.getcwd(), stl_basename)
             # If still not found, warn
             if os.path.exists(stl_path_full):
-                self.parent.load_stl(stl_path_full, "Geometry loaded from project")
+                self.parent.load_stl(stl_path_full, "Geometry loaded from project", project_data.get("stl_unit", "m"))
             else:
                 self.parent.message_text.append(f"Warning: STL file not found: {stl_path_full}")
         
@@ -6307,8 +6315,6 @@ class ProjectsWindow(QtWidgets.QDialog):
         if project_data.get('material_data'):
             self.parent.applied_material = project_data['material_data']
             self.parent.update_LivVar('material_defined', True)
-            self.parent.set_sidebar_icon("Material", "check")
-            self.parent.set_sidebar_icon("Structural Loads", "arrow")
             self.parent.update_geometry_info_text()      # now with the material's name
         
         # Restore structural loads from structuralBC or legacy format
@@ -6337,7 +6343,11 @@ class ProjectsWindow(QtWidgets.QDialog):
         self.parent.optimization_spec = spec
         if body_force:
             self.parent.body_force = body_force
-            self.parent.message_text.append(f"Body force restored: {body_force} m/s^2")
+            window = self.parent.structural_loads_window
+            window.visualize_body_force()
+            window.refresh_applied_list()
+            self.parent.message_text.append(f"Acceleration restored: whole body, {window.acceleration_text()}")
+            self.parent.update_LivVar('structural_loads.body_force', True)
         if spec is not None and not project_data.get('optimization'):
             self.parent.message_text.append(
                 "Note: this project's TopOpt performance limits (stress safety / max displacement / max temperature) "
@@ -6439,12 +6449,6 @@ class ProjectsWindow(QtWidgets.QDialog):
         if self.parent.constraint_data:            # face and node supports
             self.parent.update_LivVar('structural_loads.fixed_constraints', True)
         
-        if (self.parent.LivVar['structural_loads']['forces_applied'] and 
-            self.parent.LivVar['structural_loads']['fixed_constraints']):
-            self.parent.LivVar['structural_loads']['applied'] = True
-            self.parent.set_sidebar_icon("Structural Loads", "check")
-            self.parent.set_sidebar_icon("Analysis", "arrow")
-            self.parent.set_sidebar_icon("TopOpt Options", "arrow")
 
     def restore_thermal_loads(self, thermal_data):
         """Restore thermal loads and visualizations from either format"""
@@ -6470,6 +6474,11 @@ class ProjectsWindow(QtWidgets.QDialog):
             for key in ['fixed_temps', 'heat_sources', 'total_heat_sources']:
                 if key in thermal_data:
                     thermal_loads[key] = thermal_data[key]
+        s = self.parent.settings              # the file has the Units' temperatures and W/unit²; kept in K, W/m²
+        for load in thermal_loads['fixed_temps']:
+            load['temperature'] = s.kelvin(load['temperature'])
+        for load in thermal_loads['heat_sources']:
+            load['heat_flux'] = s.si('heat_flux', load['heat_flux'])
         
         # Store the thermal loads in the thermal_loads_window
         self.parent.thermal_loads_window.thermal_loads = thermal_loads
@@ -6498,9 +6507,6 @@ class ProjectsWindow(QtWidgets.QDialog):
         # Update thermal state
         if any(thermal_loads.get(key, []) for key in thermal_types.keys()):
             self.parent.update_LivVar('thermal_loads.applied', True)
-            self.parent.set_sidebar_icon("Thermal Loads", "check")
-            self.parent.set_sidebar_icon("Analysis", "arrow")
-            self.parent.set_sidebar_icon("TopOpt Options", "arrow")
 
     def restore_topopt_options(self, options):
         """Restore TopOpt constraints and visualizations"""
@@ -6535,9 +6541,7 @@ class ProjectsWindow(QtWidgets.QDialog):
                                 break
         
         self.parent.topopt_options_window.update_visualizations()
-        self.parent.update_LivVar('topopt.constraints_defined', True)
-        self.parent.set_sidebar_icon("TopOpt Options", "check")
-        self.parent.set_sidebar_icon("TopOpt Execute", "arrow")
+        self.parent.update_LivVar('topopt.options_defined', True)      # TopOpt Execute opens
 
     def recreate_triangle_data(self, triangle_indices):
         """Recreate triangle data structure from saved indices"""

@@ -2,7 +2,9 @@
 import contextlib
 import io
 import os
+import types
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -62,7 +64,8 @@ def test_load_stl_refuses_a_non_stl_file_and_keeps_the_part(win, tmp_path):
 def test_loading_a_new_part_clears_the_old_one(win):
     win, asked = win
     assert win.load_stl(CANTILEVER)
-    win.hex_mesh, win.force_data, win.topopt_results = object(), [{"type": "force"}], {"objective": 1.0}
+    win.hex_mesh, win.force_data = types.SimpleNamespace(num_elems=1000), [{"type": "force"}]
+    win.topopt_results = {"objective": 1.0}
     win.update_LivVar("mesh_generated", True)
     assert win.load_stl(CANTILEVER)
     assert win.hex_mesh is None and not getattr(win, "force_data", None)
@@ -85,16 +88,62 @@ def test_sidebar_steps_open_once_their_prerequisite_is_done(win):
     win, asked = win
     buttons = win.sidebar_buttons
     enabled = lambda: {name for name, b in buttons.items() if b.isEnabled()}
-    always = {"Units", "Geometry", "Display Options", "TopOpt Postprocess", "Projects", "Help"}
+    always = {"Units", "Geometry", "Display Options", "Projects", "Help"}
     assert enabled() == always
     assert buttons["Material"].toolTip().startswith("Load a geometry")
     assert win.load_stl(CANTILEVER)
     assert enabled() == always | {"Material"}
     win.update_LivVar("material_defined", True)
-    assert {"Structural Loads", "Thermal Loads", "Body force"} <= enabled() and "Analysis" not in enabled()
+    assert {"Structural Loads", "Thermal Loads"} <= enabled() and "Analysis" not in enabled()
+    assert "Body force" not in buttons                 # an Acceleration on the Whole body, in Structural Loads
     assert buttons["Analysis"].toolTip().startswith("Apply structural loads")
     assert win.load_stl(CANTILEVER)                    # a new part starts over
     assert enabled() == always | {"Material"}
+
+
+def test_sidebar_states_and_info_bar_follow_the_workflow(win, tmp_path):
+    """The sidebar shows the step to do next, what incomplete loads need, a run's result, and that the result is out
+    of date once a load changes; the info bar above the 3D view shows the part and the run."""
+    win, asked = win
+    import pyto.gui.PyTOGUI as G
+    state = lambda name: win.sidebar_states()[name][0]
+    step = win.sidebar_buttons
+    assert state("Geometry") == "next" and step["Geometry"].subtitle.text() == "Load an STL file"
+    assert state("Material") == "lock" and win.info_bar.isHidden()
+    assert win.load_stl(CANTILEVER)
+    assert state("Geometry") == "done" and step["Material"].subtitle.text() == "Choose a material"
+    assert win.info_labels["Model"].text() == "Cantilever.STL" and win.info_labels["Material"].text() == "not set"
+    assert not win.info_bar.isHidden() and win.info_chip.isHidden()
+    win.applied_material = {"name": "Steel"}
+    win.update_LivVar("material_defined", True)
+    assert (state("Structural Loads"), state("Thermal Loads")) == ("next", "opt")
+
+    loads = G.StructuralLoadsWindow(win)
+    win.structural_loads_window = loads
+    centres = win.stl_geom.mesh.vectors.mean(axis=1)
+    win.stl_geom.tri_highlight[:] = np.abs(centres[:, 0] - centres[:, 0].min()) < 1e-9     # the x = 0 face
+    loads.load_type.setCurrentText("Fixed XYZ")
+    loads.on_apply_clicked()
+    assert state("Structural Loads") == "need" and win.section_notes["Loads"].text() == "! needs a load"
+    loads.selection_combo.setCurrentText("Whole body")
+    loads.acceleration_spinboxes["Y"].setValue(-9.81)
+    loads.on_apply_clicked()
+    assert win.sidebar_states()["Structural Loads"] == ("done", "2 sets", "")
+    assert state("Thermal Loads") == "unused" and win.section_notes["Loads"].text() == "✓ done"
+    assert state("Analysis") == "next" and state("TopOpt Execute") == "lock"
+
+    win.update_LivVar("topopt.options_defined", True)
+    win.topopt_results = {"iterations": 13, "success": True,
+                          "history": {"status": {"stop_reason": "converged", "iterations": 12}}}
+    win.update_LivVar("topopt.structural_performed", True)
+    assert win.sidebar_states()["TopOpt Execute"] == ("done", "12 iter.", "")
+    assert state("TopOpt Postprocess") == "next" and win.info_chip.text() == "Converged · 12 iterations"
+    loads.acceleration_spinboxes["Y"].setValue(-1.0)
+    loads.on_apply_clicked()                           # a load changed after the run
+    assert state("TopOpt Execute") == "stale" and state("TopOpt Postprocess") == "stale"
+    assert win.info_chip.text() == "Out of date · loads changed"
+    win.update_LivVar("topopt.structural_performed", True)     # a new run
+    assert state("TopOpt Execute") == "done"
 
 
 def test_window_size_and_last_folder_are_kept_for_the_next_session(win, monkeypatch):
@@ -139,3 +188,79 @@ def test_results_stay_in_a_temporary_folder_until_the_project_is_saved(win, tmp_
     win.unsaved = False
     win.close()
     assert not os.path.exists(temporary)                # deleted on quit
+
+
+def test_a_support_and_gravity_complete_the_loads_and_survive_the_project(win, tmp_path, monkeypatch):
+    """Self-weight only (a support and a whole-body acceleration, no force) unlocks Analysis and TopOpt Options, and
+    a saved project restores the acceleration: its arrow, its Applied row and the unlocked steps."""
+    win, asked = win
+    import pyto.gui.PyTOGUI as G
+    part = tmp_path / "Cantilever.STL"
+    part.write_bytes(open(CANTILEVER, "rb").read())
+    assert win.load_stl(str(part))
+    win.applied_material = {"name": "Steel"}
+    win.update_LivVar("material_defined", True)
+    loads = G.StructuralLoadsWindow(win)
+    win.structural_loads_window = loads
+    centres = win.stl_geom.mesh.vectors.mean(axis=1)
+    win.stl_geom.tri_highlight[:] = np.abs(centres[:, 0] - centres[:, 0].min()) < 1e-9     # the x = 0 face
+    loads.load_type.setCurrentText("Fixed XYZ")
+    loads.on_apply_clicked()
+    assert not win.sidebar_buttons["Analysis"].isEnabled()           # a support alone
+    loads.selection_combo.setCurrentText("Whole body")
+    loads.acceleration_spinboxes["Y"].setValue(-9.81)
+    loads.on_apply_clicked()
+    assert win.sidebar_buttons["Analysis"].isEnabled() and win.sidebar_buttons["TopOpt Options"].isEnabled()
+
+    project = tmp_path / "Gravity.pyto"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(project), ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (str(project), ""))
+    with contextlib.redirect_stdout(io.StringIO()):
+        G.ProjectsWindow(win).save_project()
+        assert win.load_stl(CANTILEVER)                               # another part: the loads are gone
+        assert not win.sidebar_buttons["Analysis"].isEnabled()
+        G.ProjectsWindow(win).load_project()
+    assert win.body_force == {"X": 0.0, "Y": -9.81, "Z": 0.0} and "body_force_arrow" in win.plotter.actors
+    rows = win.structural_loads_window.applied_rows()
+    assert rows[-1][0] == "Acceleration: whole body, 9.81 m/s² in -Y"
+    assert win.sidebar_buttons["Analysis"].isEnabled() and win.sidebar_buttons["TopOpt Options"].isEnabled()
+    win.project_path = None
+
+
+def test_units_read_the_stl_and_convert_what_is_typed_and_saved(win, tmp_path, monkeypatch):
+    """With Units mmKS and Celsius, an STL in mm is read in mm (and kept in metres) and a typed 100 °C is kept as
+    373.15 K. The project saves the STL unit and the temperature in °C, and loading it brings both back."""
+    win, asked = win
+    import json
+    import pyto.gui.PyTOGUI as G
+    from stl import mesh as stl_mesh
+    reference = G.STLGeom(CANTILEVER).get_bounding_box()
+    part = stl_mesh.Mesh.from_file(CANTILEVER)
+    part.vectors *= 1000
+    part.save(str(tmp_path / "part_mm.stl"))
+    win.settings.update_settings("mmKS", "Celsius", "Degree")
+    assert win.load_stl(str(tmp_path / "part_mm.stl")) and win.stl_unit == "mm"
+    np.testing.assert_allclose(win.stl_geom.get_bounding_box(), reference, rtol=1e-6, atol=1e-9)
+    thermal = G.ThermalLoadsWindow(win)
+    win.thermal_loads_window = thermal
+    centres = win.stl_geom.mesh.vectors.mean(axis=1)
+    win.stl_geom.tri_highlight[:] = np.abs(centres[:, 0] - centres[:, 0].min()) < 1e-9     # the x = 0 face
+    thermal.thermal_type.setCurrentText("Temperature")
+    thermal.temp_value_spin.setValue(100.0)
+    thermal.on_apply_clicked()
+    assert thermal.thermal_loads["fixed_temps"][0]["temperature"] == pytest.approx(373.15)
+    assert thermal.applied_list.item(0).text().startswith("FixedTemp1: Temperature 100 °C")
+
+    project = tmp_path / "Units.pyto"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(project), ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (str(project), ""))
+    with contextlib.redirect_stdout(io.StringIO()):
+        G.ProjectsWindow(win).save_project()
+        data = json.load(open(project))
+        assert data["stl_unit"] == "mm" and data["thermalBC"]["fixed_temps"][0]["temperature"] == pytest.approx(100.0)
+        win.settings.update_settings("MKS", "Kelvin", "Degree")       # the project brings its own Units back
+        G.ProjectsWindow(win).load_project()
+    assert win.stl_unit == "mm" and win.settings.temperature_unit == "Celsius"
+    np.testing.assert_allclose(win.stl_geom.get_bounding_box(), reference, rtol=1e-6, atol=1e-9)
+    assert win.thermal_loads_window.thermal_loads["fixed_temps"][0]["temperature"] == pytest.approx(373.15)
+    win.project_path = None
