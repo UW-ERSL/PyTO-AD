@@ -593,14 +593,10 @@ class HexStructuralFEA:
                     cmap='jet',
                     edge_color='black',
                     line_width=1,
-                    scalar_bar_args={
-                            'title': 'Deformation',
-                            'vertical': True,
-                            'position_x': 0.8,
-                            'position_y': 0.3,
-                            'width': 0.06
-                            }
+                    scalar_bar_args={'title': 'Deformation', 'vertical': False,   # below the mesh, as plot_elem_field
+                                     'position_x': 0.2, 'position_y': 0.04, 'width': 0.6, 'height': 0.08}
                   )
+    plotter.scalar_bar.SetTextPositionToPrecedeScalarBar()
     if (show_geometry):
       vertices = self.mesh.stlGeom.mesh.vectors.reshape(-1, 3)
       faces = np.arange(len(vertices)).reshape(-1, 3)
@@ -610,6 +606,9 @@ class HexStructuralFEA:
 
     # Save image if path is provided
     if save_path:
+      plotter.view_isometric()            # the default view, set now to move the mesh above the colour bar
+      plotter.camera.zoom(0.8)
+      plotter.camera.SetWindowCenter(0, -0.2)
       plotter.screenshot(save_path)
       plotter.close()
     else:
@@ -618,7 +617,7 @@ class HexStructuralFEA:
       else:
         plotter.show()
     self.camera_position = plotter.camera_position # For all future displays
-    return 
+    return
 
 #################################################################
   def plot_elem_field(self,
@@ -757,34 +756,22 @@ class HexStructuralFEA:
             show_edges=True,
             edge_color='black',
             line_width=1,
-            scalar_bar_args={
-          'title': title,
-          'vertical': True,
-          'position_x': 0.85,   # Move to the right (0.0 = left, 1.0 = right)
-          'position_y': 0.05,   # Move to the bottom (0.0 = bottom, 1.0 = top)
-          'width': 0.08,        # Make it narrower
-          'height': 0.9,        # Make it taller
-          'title_font_size': 12,
-          'label_font_size': 12
-            }
+            scalar_bar_args={'title': title, 'vertical': False,   # below the mesh; on the right it covered wide meshes
+                             'position_x': 0.2, 'position_y': 0.04, 'width': 0.6, 'height': 0.08}
         )
+        plotter.scalar_bar.SetTextPositionToPrecedeScalarBar()   # labels and title under the bar: above, they overlap
 
     # Save image if path is provided
     if save_path:
-        # Get mesh bounds
+        # Camera above the mesh, looking down the z-axis, with the top face filling the top 80 % of the image
+        # (the colour bar is below it). Perspective: a parallel view shows the triangle seams in software rendering.
         bounds = pv_mesh.bounds
-        center = [(bounds[0] + bounds[1]) / 2,
-                  (bounds[2] + bounds[3]) / 2,
-                  (bounds[4] + bounds[5]) / 2]
-
-        # Set camera above the mesh, looking down the z-axis
-        distance = max(bounds[1] - bounds[0], bounds[3] - bounds[2], bounds[5] - bounds[4]) * 2
-        camera_location = [center[0], center[1], center[2] + distance]
-        focal_point = center
-        view_up = [0, 1, 0]
-
-        plotter.camera_position = [camera_location, focal_point, view_up]
-        plotter.camera.zoom(1.3)
+        aspect = plotter.window_size[0] / plotter.window_size[1]
+        half_height = max((bounds[3] - bounds[2]) / 1.44, (bounds[1] - bounds[0]) / (1.8 * aspect))
+        top = [(bounds[0] + bounds[1]) / 2, (bounds[2] + bounds[3]) / 2, bounds[5]]
+        distance = half_height / np.tan(np.radians(plotter.camera.view_angle / 2))
+        plotter.camera_position = [[top[0], top[1], top[2] + distance], top, [0, 1, 0]]
+        plotter.camera.SetWindowCenter(0, -0.2)   # the mesh up by 10 % of the image
         plotter.screenshot(save_path)
         plotter.close()
     else:
