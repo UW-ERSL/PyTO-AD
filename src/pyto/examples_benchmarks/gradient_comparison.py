@@ -283,8 +283,11 @@ def _busy_pct():
 
 
 def _mem_available_gb():
+    """Memory the runs may use (GB): the available memory; on macOS the total, because macOS counts its file cache
+    and compressible memory as used, so that "available" is a few GB even on an idle machine."""
     import psutil
-    return psutil.virtual_memory().available / 1024 ** 3
+    vm = psutil.virtual_memory()
+    return (vm.total if platform.system() == "Darwin" else vm.available) / 1024 ** 3
 
 
 def _wait_quiet(max_busy, max_wait_min):

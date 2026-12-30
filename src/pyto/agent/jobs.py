@@ -103,6 +103,7 @@ def _run(job):
             fcntl.flock(lock, fcntl.LOCK_EX)    # ponytail: queued jobs start in no guaranteed order
         _update(job, state="running", started=time.time())
         code = main(_read(job)["argv"])
+    sys.stdout.flush()                          # the reply (stdout is reply.json) is on disk before the job is "done"
     _update(job, state="done", exit_code=code, ended=time.time())
 
 

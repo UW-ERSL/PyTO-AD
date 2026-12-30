@@ -750,8 +750,11 @@ def write_report(root, tag, header=""):
 
 
 def _mem_available_gb():
+    """Memory the runs may use (GB): the available memory; on macOS the total, because macOS counts its file cache
+    and compressible memory as used, so that "available" is a few GB even on an idle machine."""
     import psutil
-    return psutil.virtual_memory().available / 1024 ** 3
+    vm = psutil.virtual_memory()
+    return (vm.total if platform.system() == "Darwin" else vm.available) / 1024 ** 3
 
 
 def main(argv=None):
@@ -778,7 +781,7 @@ def main(argv=None):
     rows = _load_rows(summary)
     import torch
     header = (f"*Tag:* {args.tag}  |  *Machine:* {platform.node()}, {os.cpu_count()} CPUs, "
-              f"{_mem_available_gb():.0f} GB available at start, torch threads {torch.get_num_threads()}  |  "
+              f"{_mem_available_gb():.0f} GB for the runs at start, torch threads {torch.get_num_threads()}  |  "
               f"*Time limit:* {f'{args.time_limit:g} s per run' if args.time_limit else 'none'}  |  *Memory cap:* {args.mem_cap_gb:g} GB  |  "
               f"*Iterations:* {args.max_iters or 'each problem’s MaxIterations'}")
     print(f"Solver scaling study -> {root}/\n{header}", flush=True)
