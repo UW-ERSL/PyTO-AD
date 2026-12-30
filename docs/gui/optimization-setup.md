@@ -64,7 +64,7 @@ It then runs **one FE solve** at a uniform design and shows the objective and ea
   ```
 - **Show topology every iteration:** redraws the design in the 3D view each iteration (off by default: slower on big meshes). It can be toggled during the run.
 - **Stop** ends the run after the current iteration. The design reached so far is kept and shown, as for a run that doesn't meet its constraints.
-- The sidebar and the bar above the 3D view show the iteration. When the run ends, the bar gives why it stopped and after how many iterations; if you then change the material, the loads, the mesh or the TopOpt Options, TopOpt Execute and TopOpt Postprocess turn amber (out of date) until the next run.
+- The sidebar and the bar above the 3D view show the iteration. When the run ends, the bar gives why it stopped and after how many iterations; if you then change the material, the loads, the mesh, the TopOpt Options or the formulation, TopOpt Execute and TopOpt Postprocess turn amber (out of date) until the next run. A change made during the run makes its result out of date as soon as it ends.
 
 At the end, the message area gives the final objective, the volume fraction, and a summary of the solid part (maximum displacement, stress against yield, temperature). The design is saved as a VTU with the project's results: in the `results/` folder next to the project (`<project>.vtu`) once you have saved or loaded a project, and until then in a temporary folder that is deleted when the GUI closes. Saving the project copies it there, so nothing is written to a folder you didn't choose. The next run replaces it. Then:
 - look at deformation and stress in **Analysis → Show results → Optimized design** ([Analysis](analysis.md));

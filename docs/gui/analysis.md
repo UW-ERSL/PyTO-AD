@@ -14,7 +14,7 @@ This page covers the **Analysis** window: meshing, solver choice, the three anal
 - Thin walls need several elements across their thickness; otherwise they come out with holes, or disappear.
 
 ## Solver
-**Solver Type** chooses the linear solver for analysis **and** for optimization:
+**Solver Type** chooses the linear solver for analysis **and** for optimization. The choice and the element count are kept when the window closes and saved with the project; TopOpt Execute names the solver in its start message.
 
 | Option | Notes |
 |---|---|
@@ -34,7 +34,7 @@ All three analyse the **full design** (every element solid). The message area re
 
 ## Show results
 Choose **Initial design** or **Optimized design**, then **Deformation**, **Stress** or **Temperature**.
-- **Initial design:** the results of the last analysis above.
+- **Initial design:** the results of the last analysis above. If the material, the loads or the mesh change afterwards, the Analysis step turns amber (out of date) until you run an analysis again.
 - **Optimized design:** the result of the last optimization in TopOpt Execute, analysed for its own density. Stress and deformation are then reported on the solid part.
 - Buttons for fields that don't exist yet are disabled; the tooltip says which analysis or optimization to run first.
 

@@ -11,7 +11,7 @@ This page covers the first three sidebar steps: units, geometry and material. It
 | **Temperature Unit** | Kelvin, Celsius, Fahrenheit |
 | **Angle Unit** | Degree, Radian |
 
-- **An STL is read in the length unit of Units** (m, mm or inches) when it is loaded, so choose the unit system first. The message area says which unit was used, and the part's size is shown in the bar above the 3D view. A project remembers the unit its STL was read in.
+- **An STL is read in the length unit of Units** (m, mm or inches) when it is loaded, so choose the unit system first. The message area says which unit was used, and the part's size is shown in the bar above the 3D view. A project remembers the unit its STL was read in. Changing the length unit with a part loaded asks whether to read the part again in the new unit; that clears the material, the loads, the mesh and the results. Otherwise the part stays as it was read, and only the display changes.
 - **Material:** in mmKS, the density is in kg/mm³ and the conductivity in W/(mm·K); in IPS, they are in lb/in³ and W/(in·K). The thermal expansion is in 1/K in every system.
 - **Torque** is in N·m, N·mm or lbf·in; **Heat Flux** in W/m², W/mm² or W/in².
 - **Bounds in TopOpt Execute** (constraints, formulas) are **always SI**, whatever the unit system; the window says so.

@@ -2,7 +2,7 @@
 
 This page explains the **TopOpt Options** window: symmetry, cyclic symmetry, extrusion and keeping faces solid. It is for GUI users who need a design that is symmetric or can be made by a given process.
 
-Tick an option to enable it, set its value, and click **Apply**. The options are applied as filters on the design ([Add a filter](../extending/add-a-filter.md) explains how), so every method respects them.
+The options are optional: without them, TopOpt Execute runs with none. Tick an option to enable it, set its value, and click **Apply**. The options are applied as filters on the design ([Add a filter](../extending/add-a-filter.md) explains how), so every method respects them.
 
 | Option | Values | Effect |
 |---|---|---|

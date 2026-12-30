@@ -229,7 +229,9 @@ if QtWidgets is not None:
 
     class FormulationPanel(QtWidgets.QTabWidget):
         """Objective / Constraints / Method tabs. set_context() must be called with the problem's physics and
-        selections before use; get_spec() returns the OptimizationSpec the widgets describe."""
+        selections before use; get_spec() returns the OptimizationSpec the widgets describe, and `changed` is emitted
+        when a widget of it may have changed."""
+        changed = QtCore.pyqtSignal()
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -238,6 +240,15 @@ if QtWidgets is not None:
             self._build_constraints_tab()
             self._build_method_tab()
             self.set_spec(default_spec())
+            emit = lambda *_: self.changed.emit()
+            for combo in (self.sense_combo, self.method_combo, self.gradient_combo):
+                combo.currentIndexChanged.connect(emit)
+            for spin in (self.iterations_spin, self.move_spin, self.filter_spin, self.reference_temp_spin):
+                spin.valueChanged.connect(emit)
+            self.expression_edit.textChanged.connect(emit)        # also set by the quantity combos
+            self.heaviside_check.toggled.connect(emit)
+            self.constraint_table.itemChanged.connect(emit)
+            self.constraint_table.model().rowsRemoved.connect(emit)
 
         # -------------------------------------------------------------- objective
         def _build_objective_tab(self):
@@ -341,6 +352,7 @@ if QtWidgets is not None:
             op = QtWidgets.QComboBox()
             op.addItems(["<=", ">="])
             op.setCurrentText(c.op)
+            op.currentIndexChanged.connect(lambda *_: self.changed.emit())
             self.constraint_table.setCellWidget(r, 2, op)
             self.constraint_table.setItem(r, 3, QtWidgets.QTableWidgetItem(f"{c.bound:g}"))
 

@@ -23,9 +23,10 @@ A `.pyto` file is JSON:
 | `body_force` | the whole-body acceleration in m/s² (X, Y, Z), if any |
 | `topopt_options` | TopOpt Options (symmetry, extrusion, cyclic symmetry, keep fixed faces) |
 | `optimization` | the formulation from TopOpt Execute, as an `OptimizationSpec` (objective, constraints, method, gradient, filter, Heaviside) |
-| `analysis_settings` | element count and solver |
+| `analysis_settings` | the element count asked for in Analysis (the mesher's count differs a little) and the solver |
+| `optimized_design` | the outcome of the last optimization (iterations, stop reason, success, objective, volume fraction, formulation, whether it was out of date or exported), if there is one; its design is `results/<project>.vtu` |
 
-The mesh and results are **not** stored. After loading, click **Generate Mesh**, then analyse or optimize again. The optimized design is kept separately, as a VTU (and an STL after post-processing) in the `results/` folder next to the project. Results from before the first save are kept in a temporary folder and copied there when you save; unsaved results are deleted when the GUI closes (it asks first).
+The mesh and the analysis results are **not** stored. The optimized design is kept separately, as a VTU (and an STL after post-processing) in the `results/` folder next to the project. Loading a project with an optimized design meshes the part again with the same element count, solves the design once and shows it, as after the run: the sidebar, the info bar, the result fields and TopOpt Postprocess work as before. The iteration history isn't kept. Without one, click **Generate Mesh** after loading, then analyse or optimize. Results from before the first save are kept in a temporary folder and copied there when you save; unsaved results are deleted when the GUI closes (it asks first).
 
 **Older projects** (before the TopOpt Execute tabs) load fine. Their performance limits become constraint rows, switched off, so you can review them before use.
 

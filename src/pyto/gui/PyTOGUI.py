@@ -497,7 +497,7 @@ class MainWindow(QtWidgets.QMainWindow):
         {"name": "Analysis", "section": "Analysis", "requires": "loads_applied", "handler": "open_analysis_window"},
         {"name": "TopOpt Options", "section": "Optimization", "requires": "loads_applied",
          "handler": "open_topopt_options_window"},
-        {"name": "TopOpt Execute", "section": "Optimization", "requires": "topopt_options_defined",
+        {"name": "TopOpt Execute", "section": "Optimization", "requires": "mesh_generated",
          "handler": "open_structural_topopt_window"},
         {"name": "TopOpt Postprocess", "section": "Optimization", "requires": "topopt_performed",
          "handler": "open_topopt_results_window"},
@@ -551,6 +551,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.stl_geom = None
         self.hex_mesh = None
         self.run_iteration = 0           # iterations done by the running optimization (show_run_iteration)
+        self.run_inputs_changed = None   # why the running optimization's inputs changed since it started, if they did
 
         self.topopt_options = None
         self.optimization_spec = None  # OptimizationSpec edited in TopOpt Execute (gui/optimization_setup.py)
@@ -577,7 +578,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "analysis": {
                 "performed": False,
                 "structural": False,
-                "thermal": False
+                "thermal": False,
+                "stale": None                  # why the Analysis results are out of date, if they are
             },
             "topopt": {
                 "options_defined": False,
@@ -875,11 +877,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return "Load a geometry first (Geometry)."
         if requirement == "material_defined" and not state["material_defined"]:
             return "Define the material first (Material)."
-        if requirement == "loads_applied" and not (state["structural_loads"]["applied"] or
-                                                   state["thermal_loads"]["applied"]):
+        if requirement in ("loads_applied", "mesh_generated") and not (state["structural_loads"]["applied"] or
+                                                                       state["thermal_loads"]["applied"]):
             return "Apply structural loads (a support, and a force or an acceleration) or thermal loads first."
-        if requirement == "topopt_options_defined" and not state["topopt"]["options_defined"]:
-            return "Set the TopOpt Options first."
+        if requirement == "mesh_generated" and self.hex_mesh is None:
+            return "Generate the mesh first (Analysis)."
         if requirement == "topopt_performed" and not getattr(self, "topopt_results", None):
             return "Run the optimization first (TopOpt Execute)."
         return None
@@ -891,9 +893,9 @@ class MainWindow(QtWidgets.QMainWindow):
         V = self.LivVar
         structural, thermal = V["structural_loads"], V["thermal_loads"]
         results = getattr(self, "topopt_results", None)
-        stale = V["topopt"]["stale"] if results else None
+        stale = (V["topopt"]["stale"] or ("formulation changed" if self.formulation_changed() else None)) \
+            if results else None
         status = ((results or {}).get("history") or {}).get("status") or {}       # none if stopped by the user
-        window = getattr(self, "structural_topopt_window", None)
         thermal_loads = getattr(getattr(self, "thermal_loads_window", None), "thermal_loads", None) or {}
         sets = lambda n: f"{n} set" + ("s" if n != 1 else "")
         states = {
@@ -911,12 +913,14 @@ class MainWindow(QtWidgets.QMainWindow):
                 ("done", sets(sum(len(thermal_loads.get(k) or []) for k in
                                   ("fixed_temps", "heat_sources", "total_heat_sources"))), "") if thermal["applied"]
                 else ("unused", "not used", "") if structural["applied"] else ("opt", "", "")),
-            "Analysis": (("done", f"{self.hex_mesh.num_elems:,} elements".replace(",", "\u2009"), "")
+            "Analysis": (("stale", "out of date", f"Results out of date · {V['analysis']['stale']}")
+                         if V["analysis"]["stale"] else
+                         ("done", f"{self.hex_mesh.num_elems:,} elements".replace(",", "\u2009"), "")
                          if self.hex_mesh is not None else ("next", "", "Generate the mesh")),
-            "TopOpt Options": ("done", "", "") if V["topopt"]["options_defined"] else ("next", "", "Apply the options"),
+            "TopOpt Options": ("done", "", "") if V["topopt"]["options_defined"] else ("opt", "", ""),
             "TopOpt Execute": (
                 ("run", "", f"Iteration {self.run_iteration} · running" if self.run_iteration else "Starting")
-                if getattr(window, "optimization_running", False) else
+                if self.optimizing() else
                 ("stale", "", f"Out of date · {stale}") if stale else
                 ("done", f"{status.get('iterations', results['iterations'])} iter.", "") if results else
                 ("next", "", "Run the optimization")),
@@ -933,14 +937,14 @@ class MainWindow(QtWidgets.QMainWindow):
         """Show each step's state (sidebar_states; the first one to act on is highlighted with its subtitle), enable
         the steps that are ready, with what the others need as tooltip, and show the run's state in the info bar."""
         states = self.sidebar_states()
-        current = next((name for name, (state, _, _) in states.items() if state in ("next", "need", "run", "stale")),
-                       None)
+        current = next((name for name, (state, _, _) in states.items() if state in ("next", "need", "run") or
+                        (name, state) == ("TopOpt Execute", "stale")), None)
         for config in self.BUTTON_CONFIG:
             name = config["name"]
             missing = self.missing_requirement(config)
             step = self.sidebar_buttons[name]
             step.setEnabled(missing is None)
-            step.setToolTip(missing or "")
+            step.setToolTip(missing or states.get(name, ("", "", ""))[2])
             if name in states:
                 step.show_state(*states[name], current=name == current)
         loads = states["Structural Loads"]
@@ -969,6 +973,30 @@ class MainWindow(QtWidgets.QMainWindow):
             self.info_chip.setStyleSheet(f"color: {TEXT_COLOR[state]}; background: {CHIP_BACKGROUND[state]}; "
                                          "border-radius: 10px; padding: 3px 9px;")
 
+    def formulation_changed(self):
+        """Whether the formulation in TopOpt Execute (or the last one used) differs from the TopOpt result's. Its
+        manufacturing options come from TopOpt Options, whose changes are tracked as such (CHANGES)."""
+        results, window = getattr(self, "topopt_results", None), getattr(self, "structural_topopt_window", None)
+        spec = self.optimization_spec
+        try:
+            if window is not None and window.isVisible():
+                spec = window.formulation.get_spec()
+        except (ValueError, AttributeError):    # a bound that is not a number (yet); a constraint row being added
+            return True
+        except RuntimeError:                    # the window was deleted
+            pass
+        plain = lambda d: {k: v for k, v in json.loads(json.dumps(d, default=str)).items() if k != "manufacturing"}
+        return bool(results and results.get("spec") and spec is not None and
+                    plain(spec.to_dict()) != plain(results["spec"]))
+
+    def optimizing(self):
+        return getattr(getattr(self, "structural_topopt_window", None), "optimization_running", False)
+
+    def run_started(self):
+        """TopOpt Execute started a run: no iteration and no change of its inputs yet."""
+        self.run_iteration, self.run_inputs_changed = 0, None
+        self.refresh_sidebar()
+
     def show_run_iteration(self, history):
         """After each iteration of TopOpt Execute (its history so far): the iteration in the sidebar and info bar."""
         self.run_iteration = len(history.get("objective", []))
@@ -983,8 +1011,16 @@ class MainWindow(QtWidgets.QMainWindow):
         reason = changes.get(key) or changes.get(key.split(".")[0])
         if reason and getattr(self, "topopt_results", None):
             self.LivVar["topopt"]["stale"] = reason
-        if key == "topopt.structural_performed":       # a new result: up to date, not exported yet
-            self.LivVar["topopt"].update(stale=None, exported=False)
+        if reason and self.LivVar["analysis"]["performed"] and not key.startswith("topopt"):
+            self.LivVar["analysis"]["stale"] = reason
+        if key == "analysis.performed":
+            self.LivVar["analysis"]["stale"] = None
+        if reason and self.optimizing():
+            self.run_inputs_changed = reason
+        if key == "topopt.structural_performed":       # a new result: not exported yet, up to date unless changed
+            self.LivVar["topopt"].update(stale=self.run_inputs_changed, exported=False)
+            if self.run_inputs_changed:
+                self.message_text.append(f"The result is out of date: {self.run_inputs_changed} during the run.")
         self.handle_state_change(key, value)
         self.refresh_sidebar()
 
@@ -1343,9 +1379,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         window = self.structural_topopt_window = StructuralTopOptWindow(self)
         # the sidebar and the info bar follow the run: started, after each iteration, finished
-        window.optimize_button.clicked.connect(lambda: self.show_run_iteration({}))
+        window.optimize_button.clicked.connect(self.run_started)
         window.history_update.connect(self.show_run_iteration)
         window.optimization_done.connect(lambda *args: self.refresh_sidebar())
+        window.formulation.changed.connect(self.refresh_sidebar)       # an edit can make the result out of date
         window.show()
 
     def open_projects_window(self):
@@ -1471,6 +1508,24 @@ class UnitsWindow(QtWidgets.QDialog):
             self.parent().thermal_loads_window.update_units()
         redraw_load_labels(self.parent())
         self.accept()
+        self.read_part_again()
+
+    def read_part_again(self):
+        """A new length unit with a part loaded: offer to read its STL again in that unit (the part's numbers are read
+        in the length unit of the Units, load_stl)."""
+        parent, unit = self.parent(), self.settings.unit("length")
+        geom, old = getattr(parent, "stl_geom", None), getattr(parent, "stl_unit", unit)
+        if geom is None or unit == old:
+            return
+        b = np.array(geom.get_bounding_box()) / units.METRES_PER_STL_UNIT[old]       # the numbers in the file
+        size = " × ".join(f"{b[i + 1] - b[i]:.4g}" for i in (0, 2, 4))
+        reply = QtWidgets.QMessageBox.question(
+            parent, "Read the part again?",
+            f"The STL was read in {old}: the part is {size} {old}.\n\nRead it again in {unit}? It becomes "
+            f"{size} {unit}. This clears the material, the loads, the mesh and the results.",
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        if reply == QtWidgets.QMessageBox.Yes:
+            parent.load_stl(geom.file_path, "Geometry read again", unit)
 #---------------------------------------------------------------------------
 class GeometryWindow(QtWidgets.QDialog):
     def __init__(self, parent):
@@ -3381,6 +3436,16 @@ class AnalysisWindow(QtWidgets.QDialog):
             self.solver_combo.model().item(0).setEnabled(False)
             self.solver_combo.setItemData(0, "pypardiso is not installed", QtCore.Qt.ToolTipRole)
             self.solver_combo.setCurrentText("SPSOLVE")
+        # the last element count and solver chosen (analysis_settings, also saved with the project): TopOpt Execute
+        # builds its problem with this window (build_problem), so it uses the same solver
+        saved = getattr(parent, "analysis_settings", None) or {}
+        self.elements_spin.setValue(saved.get("n_elements", 10000))
+        i = self.solver_combo.findText(saved.get("solver_type", ""))
+        if i >= 0 and self.solver_combo.model().item(i).isEnabled():
+            self.solver_combo.setCurrentIndex(i)
+        self.solver_combo.currentTextChanged.connect(
+            lambda text: setattr(parent, "analysis_settings",
+                                 dict(getattr(parent, "analysis_settings", None) or {}, solver_type=text)))
         solver_layout.addWidget(self.solver_combo)
         layout.addLayout(solver_layout)
         
@@ -3474,6 +3539,9 @@ class AnalysisWindow(QtWidgets.QDialog):
             QtWidgets.QMessageBox.critical(self, "Mesh generation failed", str(e))
             return
         self.parent.hex_mesh = mesher
+        # the requested count (the mesher's differs a little): a saved project makes the same mesh again
+        self.parent.analysis_settings = {"n_elements": self.elements_spin.value(),
+                                         "solver_type": self.solver_combo.currentText()}
 
         # Prepare mesh for FEA
         self.prepare_mesh_for_analysis(mesher, "structural")
@@ -4981,7 +5049,9 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
         self.parent.message_text.append(
             f"Starting {physics} topology optimization: {spec.objective.sense} {spec.objective.expression}; "
             f"constraints: {', '.join(f'{c.expression} {c.op} {c.bound:g}' for c in spec.active_constraints) or 'none'}")
-        self.parent.message_text.append(f"Method: {spec.method.name}. Gradient: {plan.gradient}. {plan.cost}")
+        solver = getattr(getattr(fe_solver, "solver", None), "name", None)     # the Analysis window's choice
+        self.parent.message_text.append(f"Method: {spec.method.name}. " + (f"Solver: {solver}. " if solver else "")
+                                        + f"Gradient: {plan.gradient}. {plan.cost}")
 
         import threading
         self.optimization_thread = threading.Thread(target=self.run_optimization, args=(plan, fe_solver, spec))
@@ -5332,12 +5402,7 @@ class StructuralTopOptWindow(QtWidgets.QDialog):
             QtWidgets.QMessageBox.warning(self, "Incomplete Loads",
                                           f"For a {physics} optimization, please apply: " + "; ".join(missing) + ".")
             return False
-        
-        if self.parent.topopt_options is None:
-            QtWidgets.QMessageBox.warning(self, "No Constraints", "Please define topology optimization constraints first.")
-            return False
-        
-        return True
+        return True                                 # TopOpt Options are optional (none: no manufacturing options)
     
     def visualize_optimized_topology(self, fe_solver):
         """Visualize the optimized topology"""
@@ -6087,21 +6152,11 @@ class ProjectsWindow(QtWidgets.QDialog):
         except Exception:
             stl_rel_path = self.parent.stl_geom.file_path
                 
-        # Get number of mesh elements - either from existing mesh or default
-        # We DO NOT load the mesh, just get the element count if it was already generated
-        mesh_elements = 10000  # Default value
-        if hasattr(self.parent, 'hex_mesh') and self.parent.hex_mesh:
-            mesh_elements = self.parent.hex_mesh.num_elems
-        elif hasattr(self.parent, 'analysis_settings') and 'n_elements' in self.parent.analysis_settings:
-            mesh_elements = self.parent.analysis_settings['n_elements']
-        
-        # Get solver type from analysis window if available
-        solver_type = "PARDISO"  # Default value
-        for child in self.parent.findChildren(QtWidgets.QDialog):
-            if isinstance(child, AnalysisWindow) and child.isVisible():
-                solver_type = child.solver_combo.currentText()
-                break
-        
+        # The element count requested for the mesh (generate_mesh), not the mesher's: loading makes the same mesh
+        saved = getattr(self.parent, 'analysis_settings', None) or {}
+        mesh_elements = saved.get('n_elements', 10000)
+        solver_type = saved.get('solver_type', 'PARDISO')       # the Analysis window's choice
+
         # Create analysis settings dictionary
         analysis_settings = {
             "n_elements": mesh_elements,
@@ -6209,6 +6264,7 @@ class ProjectsWindow(QtWidgets.QDialog):
             'thermalBC': thermalBC,
             'topopt_options': getattr(self.parent, 'topopt_options', None),
             **project_entries(getattr(self.parent, 'optimization_spec', None), getattr(self.parent, 'body_force', None)),
+            'optimized_design': self.optimized_design(),
         }
         
         try:
@@ -6229,6 +6285,71 @@ class ProjectsWindow(QtWidgets.QDialog):
         except Exception as e:
             QtWidgets.QMessageBox.warning(self, "Save Error", f"Error saving project: {str(e)}")
             self.parent.message_text.append(f"Save failed: {str(e)}")
+
+    def optimized_design(self):
+        """The last TopOpt result's outcome, saved with the project (its design is results/<project>.vtu), or None.
+        The run's history is not saved."""
+        r = getattr(self.parent, "topopt_results", None)
+        if not r:
+            return None
+        status = (r.get("history") or {}).get("status") or {}
+        topopt = self.parent.LivVar["topopt"]
+        return {"method": r["method"], "iterations": int(r["iterations"]), "success": bool(r["success"]),
+                "objective": float(r["objective"]), "volume_fraction": float(r["volume_fraction"]),
+                "stop_reason": status.get("stop_reason"),                 # none: stopped by the user
+                "stop_iterations": int(status.get("iterations", r["iterations"])), "spec": r["spec"],
+                "out_of_date": topopt["stale"], "exported": topopt["exported"]}
+
+    def restore_optimized_design(self, saved):
+        """Show the TopOpt result saved with the project again (optimized_design): the mesh is made again with the
+        saved element count, and the design (results/<project>.vtu) is checked against it and solved once, as
+        python -m pyto.agent evaluate does."""
+        import torch
+        from pyto.autodiff.material_model import MaterialModel
+        parent = self.parent
+        vtu_path = result_file(parent, ".vtu")
+        if not os.path.exists(vtu_path):
+            parent.message_text.append(f"The optimized design was not found ({vtu_path}); run TopOpt Execute again.")
+            return
+        busy()
+        try:
+            analysis = AnalysisWindow(parent)
+            analysis.generate_mesh()                        # with the project's element count (mesh_elements)
+            analysis.deleteLater()
+            mesh = parent.hex_mesh
+            vtu = pv.read(vtu_path)
+            x = np.asarray(vtu.cell_data["density"], dtype=float)
+            centres = np.asarray(mesh.node_xyz)[np.asarray(mesh.elemArray)[:, :8]].mean(axis=1)
+            if len(x) != mesh.num_elems or not np.allclose(vtu.cell_centers().points, centres,
+                                                           atol=1e-6 * float(np.ptp(centres, axis=0).max())):
+                raise ValueError(f"the design has {len(x)} elements, not those of the mesh ({mesh.num_elems})")
+            window = StructuralTopOptWindow(parent)         # its problem: the project's loads and formulation
+            fe_solver, physics, _ = window.build_problem()
+            mesh.elemPseudoDensity = fe_solver.mesh.elemPseudoDensity = x
+            fe_solver.solve(torch.tensor(x), MaterialModel.SIMP)
+            summary = final_design_summary(fe_solver, physics, unit_system=parent.settings.unit_system,
+                                           temperature_unit=parent.settings.temperature_unit)
+        except Exception as e:
+            parent.message_text.append(f"Could not show the saved optimized design ({e}); run TopOpt Execute again.")
+            return
+        status = {"stop_reason": saved["stop_reason"], "iterations": saved.get("stop_iterations")} \
+            if saved.get("stop_reason") else None
+        parent.topopt_results = {
+            "method": saved.get("method", "MMA"), "spec": saved.get("spec"), "iterations": saved.get("iterations", 0),
+            "success": saved.get("success", False), "objective": saved.get("objective"),
+            "volume_fraction": saved.get("volume_fraction"), "density": x.copy(), "history": {"status": status},
+            "displacement": None, "fe_solver": fe_solver, "design_summary": summary, "physics": physics}
+        stl_path = result_file(parent, "_optimized.stl")
+        if os.path.exists(stl_path):                       # the part recovered by TopOpt Postprocess
+            parent.optimized_topology_stl = pv.read(stl_path).scale(units.METRES_PER_STL_UNIT[parent.stl_unit])
+        parent.update_LivVar("topopt.structural_performed", True)
+        parent.LivVar["topopt"].update(stale=saved.get("out_of_date"), exported=saved.get("exported", False))
+        window.visualize_optimized_topology(fe_solver)
+        window.deleteLater()
+        parent.message_text.append(f"Optimized design restored: {os.path.basename(vtu_path)}")
+        for line in summary["lines"]:
+            parent.message_text.append(line)
+        parent.refresh_sidebar()
 
     def load_project(self):
         filename = file_dialog(self, "Load Project", "PyTO Files (*.pyto)")
@@ -6348,6 +6469,9 @@ class ProjectsWindow(QtWidgets.QDialog):
             window.refresh_applied_list()
             self.parent.message_text.append(f"Acceleration restored: whole body, {window.acceleration_text()}")
             self.parent.update_LivVar('structural_loads.body_force', True)
+        self.parent.project_path = filename      # its runs' results go to results/ next to it (result_file)
+        if project_data.get('optimized_design'):
+            self.restore_optimized_design(project_data['optimized_design'])
         if spec is not None and not project_data.get('optimization'):
             self.parent.message_text.append(
                 "Note: this project's TopOpt performance limits (stress safety / max displacement / max temperature) "
@@ -6357,7 +6481,6 @@ class ProjectsWindow(QtWidgets.QDialog):
         self.parent.message_text.append(f"Project loaded: {os.path.basename(filename)}")
         self.parent.setWindowTitle(f"PyTO-AD \u2014 {os.path.basename(filename)}")
         self.parent.unsaved = False
-        self.parent.project_path = filename      # its runs' results go to results/ next to it (result_file)
         self.close()
 
     def restore_structural_loads(self, structuralBC=None):

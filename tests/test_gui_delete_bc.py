@@ -33,7 +33,7 @@ def gui():
     parent.settings = G.Settings()
     parent.stl_geom, parent.hex_mesh = stl, None
     parent.refresh_sidebar = lambda: None
-    for name in ("update_LivVar", "set_nested_value", "handle_state_change", "missing_requirement",
+    for name in ("update_LivVar", "set_nested_value", "optimizing", "handle_state_change", "missing_requirement",
                  "refresh_loads_state", "update_highlights", "remove_highlight_actor", "get_highlight_ids",
                  "create_highlight_mesh", "add_highlight_mesh", "restore_camera_and_render", "show_candidate_nodes",
                  "node_selection_preview", "update_point_markers"):

@@ -130,20 +130,135 @@ def test_sidebar_states_and_info_bar_follow_the_workflow(win, tmp_path):
     loads.on_apply_clicked()
     assert win.sidebar_states()["Structural Loads"] == ("done", "2 sets", "")
     assert state("Thermal Loads") == "unused" and win.section_notes["Loads"].text() == "✓ done"
-    assert state("Analysis") == "next" and state("TopOpt Execute") == "lock"
+    assert state("Analysis") == "next" and state("TopOpt Options") == "opt"          # TopOpt Options are optional
+    assert state("TopOpt Execute") == "lock" and step["TopOpt Execute"].toolTip() == "Generate the mesh first (Analysis)."
+    win.hex_mesh = types.SimpleNamespace(num_elems=2304)
+    win.update_LivVar("mesh_generated", True)
+    win.update_LivVar("analysis.performed", True)
+    assert win.sidebar_states()["Analysis"] == ("done", "2\u2009304 elements", "")
+    assert state("TopOpt Execute") == "next" and step["TopOpt Execute"].subtitle.text() == "Run the optimization"
 
-    win.update_LivVar("topopt.options_defined", True)
-    win.topopt_results = {"iterations": 13, "success": True,
+    win.optimization_spec = G.default_spec()
+    win.topopt_results = {"iterations": 13, "success": True, "spec": win.optimization_spec.to_dict(),
                           "history": {"status": {"stop_reason": "converged", "iterations": 12}}}
     win.update_LivVar("topopt.structural_performed", True)
     assert win.sidebar_states()["TopOpt Execute"] == ("done", "12 iter.", "")
     assert state("TopOpt Postprocess") == "next" and win.info_chip.text() == "Converged · 12 iterations"
+    win.optimization_spec.method.max_iterations += 1            # the formulation changed after the run
+    assert win.sidebar_states()["TopOpt Execute"] == ("stale", "", "Out of date · formulation changed")
+    win.optimization_spec.method.max_iterations -= 1
+    assert state("TopOpt Execute") == "done"
     loads.acceleration_spinboxes["Y"].setValue(-1.0)
     loads.on_apply_clicked()                           # a load changed after the run
     assert state("TopOpt Execute") == "stale" and state("TopOpt Postprocess") == "stale"
     assert win.info_chip.text() == "Out of date · loads changed"
-    win.update_LivVar("topopt.structural_performed", True)     # a new run
+    assert win.sidebar_states()["Analysis"] == ("stale", "out of date", "Results out of date · loads changed")
+    assert step["Analysis"].toolTip() == "Results out of date · loads changed" and not step["Analysis"].subtitle.text()
+
+    run = win.structural_topopt_window = types.SimpleNamespace(optimization_running=True, isVisible=lambda: False)
+    win.run_started()
+    assert state("TopOpt Execute") == "run"
+    loads.acceleration_spinboxes["Y"].setValue(-2.0)
+    loads.on_apply_clicked()                           # a load changed during the run
+    run.optimization_running = False
+    win.update_LivVar("topopt.structural_performed", True)
+    assert win.info_chip.text() == "Out of date · loads changed"
+    run.optimization_running = True
+    win.run_started()
+    run.optimization_running = False
+    win.update_LivVar("topopt.structural_performed", True)     # a run with no change during it
     assert state("TopOpt Execute") == "done"
+    win.update_LivVar("analysis.performed", True)
+    assert state("Analysis") == "done"
+
+
+def test_a_new_length_unit_offers_to_read_the_part_again(win, monkeypatch):
+    win, asked = win
+    import pyto.gui.PyTOGUI as G
+    assert win.load_stl(CANTILEVER) and win.stl_unit == "m"
+    size = np.array(win.stl_geom.get_bounding_box())
+    units = G.UnitsWindow(win, win.settings)
+    units.unit_combo.setCurrentText("mmKS")
+    units.apply_settings()                             # No: the part stays as it was read
+    assert asked == ["Read the part again?"] and win.stl_unit == "m"
+    win.update_LivVar("material_defined", True)
+    monkeypatch.setattr(QtWidgets.QMessageBox, "question", lambda *a, **k: QtWidgets.QMessageBox.Yes)
+    units.read_part_again()
+    assert win.stl_unit == "mm" and not win.LivVar["material_defined"]
+    np.testing.assert_allclose(win.stl_geom.get_bounding_box(), size * 1e-3)
+
+
+def test_a_saved_project_brings_back_its_optimized_design(win, tmp_path, monkeypatch):
+    """The project saves the requested element count and the run's outcome; loading it makes the same mesh, solves
+    the saved design once, and shows it as the TopOpt result again, out of date if it was."""
+    win, asked = win
+    import json
+    import pyto.gui.PyTOGUI as G
+    from pyto.topopt.spec import MethodSpec, OptimizationSpec
+    part = tmp_path / "Cantilever.STL"
+    part.write_bytes(open(CANTILEVER, "rb").read())
+    assert win.load_stl(str(part))
+    win.applied_material = {"name": "Steel", "properties": {
+        "Young's Modulus": 2.1e11, "Poisson's Ratio": 0.3, "Density": 7850, "Thermal Conductivity": 50.0,
+        "Specific Heat Capacity": 460.0, "Thermal Expansion": 12e-6, "Price": 1.0, "Yield Strength": 2.5e8}}
+    win.update_LivVar("material_defined", True)
+    loads = win.structural_loads_window = G.StructuralLoadsWindow(win)
+    centres = win.stl_geom.mesh.vectors.mean(axis=1)
+    win.stl_geom.tri_highlight[:] = np.abs(centres[:, 0] - centres[:, 0].min()) < 1e-9     # the x = 0 face
+    loads.load_type.setCurrentText("Fixed XYZ")
+    loads.on_apply_clicked()
+    loads.selection_combo.setCurrentText("Whole body")
+    loads.acceleration_spinboxes["Y"].setValue(-9.81)
+    loads.on_apply_clicked()
+    with contextlib.redirect_stdout(io.StringIO()):
+        analysis = G.AnalysisWindow(win)
+        analysis.elements_spin.setValue(1500)
+        analysis.solver_combo.setCurrentText("SPSOLVE")
+        analysis.generate_mesh()
+        run = win.structural_topopt_window = G.StructuralTopOptWindow(win)
+        run.formulation.set_spec(OptimizationSpec(method=MethodSpec("MMA", 3)))
+        plan, fe, physics, spec = run._plan()
+        assert fe.solver.name == "SPSOLVE"                # the solver chosen in the Analysis window
+        run.spec, run.physics = spec, physics
+        done = {}
+        run.optimization_done.disconnect()
+        run.optimization_done.connect(lambda ok, msg, h, u, fe: done.update(ok=ok, msg=msg, h=h))
+        run.run_optimization(plan, fe, spec)
+        run.optimization_completed(done["ok"], done["msg"], done["h"], None, fe)
+    run.close()
+    first = dict(win.topopt_results["design_summary"], chip=win.info_chip.text(), n=win.hex_mesh.num_elems)
+    assert win.sidebar_states()["TopOpt Execute"] == ("done", "3 iter.", "")
+
+    project = tmp_path / "Gravity.pyto"
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **k: (str(project), ""))
+    monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileName", lambda *a, **k: (str(project), ""))
+    with contextlib.redirect_stdout(io.StringIO()):
+        G.ProjectsWindow(win).save_project()
+        data = json.load(open(project))
+        assert data["analysis_settings"] == {"n_elements": 1500, "solver_type": "SPSOLVE"}
+        assert data["optimized_design"]["stop_reason"] == "iteration limit"
+        assert (tmp_path / "results" / "Gravity.vtu").exists()
+        assert win.load_stl(CANTILEVER) and not getattr(win, "topopt_results", None)
+        G.ProjectsWindow(win).load_project()
+    assert win.hex_mesh.num_elems == first["n"] and win.info_chip.text() == first["chip"]
+    analysis = G.AnalysisWindow(win)                   # starts from the project's mesh size and solver
+    assert (analysis.elements_spin.value(), analysis.solver_combo.currentText()) == (1500, "SPSOLVE")
+    analysis.deleteLater()
+    assert win.sidebar_states()["TopOpt Execute"] == ("done", "3 iter.", "")
+    assert win.topopt_results["design_summary"]["max_displacement"] == pytest.approx(first["max_displacement"])
+    assert G.topopt_fields_available(win.topopt_results) == ["Density", "Deformation", "Von Mises stress"]
+    assert not win.unsaved
+
+    loads = win.structural_loads_window
+    loads.selection_combo.setCurrentText("Whole body")
+    loads.acceleration_spinboxes["Y"].setValue(-1.0)
+    loads.on_apply_clicked()                           # out of date when saved: out of date when loaded
+    assert win.info_chip.text() == "Out of date · loads changed"
+    with contextlib.redirect_stdout(io.StringIO()):
+        G.ProjectsWindow(win).save_project()
+        G.ProjectsWindow(win).load_project()
+    assert win.info_chip.text() == "Out of date · loads changed" and asked == []
+    win.project_path = None
 
 
 def test_window_size_and_last_folder_are_kept_for_the_next_session(win, monkeypatch):

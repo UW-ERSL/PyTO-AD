@@ -13,11 +13,11 @@ Start it with `python run_gui.py` from the repository folder; see [Installation]
   | blue arrow | ready to do. The first one is highlighted, with what to do under its name |
   | red ! | started but not complete: structural loads need a support, and a force or an acceleration |
   | blue arc | the optimization is running, with the iteration under its name |
-  | amber dash | the optimized design is out of date: the material, the loads, the mesh or the TopOpt Options changed after the run. Run TopOpt Execute again |
-  | hollow circle | optional (thermal loads next to structural ones); grey: not ready yet |
+  | amber dash | out of date: the material, the loads, the mesh, the TopOpt Options or the formulation in TopOpt Execute changed after the run (also during it). Run TopOpt Execute again. Analysis turns amber too when its results are older than a change; hover over it to see which |
+  | hollow circle | optional (thermal loads next to structural ones, TopOpt Options); grey: not ready yet |
   | circle with a dash | not used (thermal loads once the structural loads are complete, or the other way round) |
 
-  The Loads header says when the loads are done, or what they still need. Steps stay disabled (grey) until what they need exists: Material needs a geometry, loads need a material, and so on. Hover over a disabled step to see what it needs.
+  The Loads header says when the loads are done, or what they still need. Steps stay disabled (grey) until what they need exists: Material needs a geometry, loads need a material, TopOpt Execute needs the mesh (Analysis → Generate Mesh), and so on. Hover over a disabled step to see what it needs.
 - **Info bar** (above the 3D view): the part's file, size, volume and material, in the Units. At the right, the optimization: the iteration during a run; then why it stopped and after how many iterations (green: the constraints are met; red: not met); or that the result is out of date. **Display Options → Show text** hides the bar.
 - **3D view (left):** the part, the loads and supports, the mesh, and results. Rotate with the left mouse button, pan with the middle one, zoom with the wheel.
 - **Message area:** progress and results of every action. Drag the bar above it to make it taller. The window size and this height are kept for the next session.

@@ -26,7 +26,7 @@ The window has a **sidebar** of steps on the right and a **3D view** on the left
 6. **Analysis.**
    1. Click **Generate Mesh**, then **Structural Analysis**.
    2. Under **Show results**, look at the deformation and the stress of the full design.
-7. **TopOpt Options.** Leave the defaults (no symmetry or extrusion) and click **Apply**.
+7. **TopOpt Options** (optional). Skip it for this example: no symmetry or extrusion.
 8. **TopOpt Execute:**
    1. **Objective** tab: **Minimize**, type **Compliance**.
    2. **Constraints** tab: one row `VolumeFraction()  <=  0.3`.
@@ -35,7 +35,7 @@ The window has a **sidebar** of steps on the right and a **3D view** on the left
    5. Click **Optimize**. The live plot shows the objective and constraints, and the **Iterations** tab shows each iteration's numbers. Tick **Show topology every iteration** to watch the shape form (slower on big meshes).
 9. **Look at the result.** In the **Analysis** window, **Show results** now also offers the optimized design: deformation, stress and temperature.
 10. **TopOpt Postprocess.** Click **Apply Postprocess** to turn the voxel result into a smooth STL next to the original file. **Generate TetMesh** makes a tetrahedral mesh of it.
-11. **Projects.** Save everything (geometry path, loads, formulation) to reopen later.
+11. **Projects.** Save everything (geometry path, loads, formulation, and the optimized design in `results/`) to reopen later.
 
 > TODO (screenshot): main window with the sidebar, and TopOpt Execute during a run.
 
