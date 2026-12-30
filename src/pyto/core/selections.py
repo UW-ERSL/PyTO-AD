@@ -35,8 +35,8 @@ def points_in_region(points, region):
 
 
 def heat_flux_total(flux, triangle_areas_m2, length_units_per_m=1.0):
-    """Total heat (W) of a heat flux entered per display area (W/unit^2) over STL triangles whose areas are in m^2
-    (STL files are read as metres). length_units_per_m: display length units per metre (1 for MKS, 1000 for mmKS)."""
+    """Total heat (W) of a heat flux per area (W/unit^2) over STL triangles whose areas are in m^2 (the STL is kept
+    in metres). length_units_per_m: flux length units per metre (1 for W/m^2, 1000 for W/mm^2)."""
     return float(flux) * length_units_per_m ** 2 * float(np.sum(triangle_areas_m2))
 
 

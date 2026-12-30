@@ -44,7 +44,7 @@ Because the gradient comes from autograd, any objective you can write with torch
 `fe.solve(x, material_model)` returns a torch tensor that is connected to `x`: gradients flow through it. The linear system is solved by `pyto.autodiff.sparse_solve.solve`, a custom autograd function. Its backward pass solves the adjoint system with the same (already factorized, for PARDISO) matrix. That's why a gradient costs about one extra linear solve per quantity that depends on the solution.
 
 ## Units
-PyTO works in **SI units** throughout: m, N, Pa, K, J, kg. STL files are read as metres. The GUI converts to and from display units, but bounds in formulations are always SI.
+PyTO works in **SI units** throughout: m, N, Pa, K, J, kg. STL files are read as metres, or scaled on reading (`createMeshFromSTLFile(path, n, scale=1e-3)` for an STL in mm). The GUI converts to and from display units, but bounds in formulations are always SI.
 
 ## Where the result is
 After a driver returns:

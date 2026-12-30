@@ -126,6 +126,14 @@ def test_gui_saved_project_analysis(tmp_path):
     res = pm.run_project(_write(tmp_path, data), str(tmp_path / "out"))
     assert res["selections"]["Support1"] > 0 and res["selections"]["Load1"] > 0
     assert res["structural"]["max_displacement"] > 0 and "optimization" not in res
+    from stl import mesh as stl_mesh                    # the same part in mm, with stl_unit "mm": the same results
+    part = stl_mesh.Mesh.from_file(data["stl_file_path"])
+    part.vectors *= 1000
+    part.save(str(tmp_path / "part_mm.stl"))
+    in_mm = dict(data, stl_file_path=str(tmp_path / "part_mm.stl"), stl_unit="mm")
+    res_mm = pm.run_project(_write(tmp_path, in_mm, "mm.pyto"), str(tmp_path / "out_mm"))
+    for key in ("max_displacement", "max_von_mises"):
+        assert res_mm["structural"][key] == pytest.approx(res["structural"][key], rel=1e-4)
 
 
 def test_aggregates_are_stated():

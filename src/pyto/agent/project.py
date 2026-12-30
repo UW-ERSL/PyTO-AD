@@ -4,8 +4,9 @@ to the output directory (default: results/ next to the project). The other modes
 (gradient_check.json), re-analyze a design.vtu under the project's loads (evaluation.json), or turn it into an STL
 (design.stl, export.json).
 
-Every value is SI (m, N, Pa, kg/m^3, K, W, m/s^2). The GUI's settings.unit_system only changes what the GUI displays
-(and the area unit of heat fluxes, as in the GUI). The keys are described in docs/gui/projects.md.
+Every value is SI (m, N, Pa, kg/m^3, K, W, m/s^2), as are the results, except three, as the GUI saves them: the STL is
+read in stl_unit (default m), fixed temperatures are in settings.temperature_unit (default Kelvin), and heat fluxes in
+W per square length unit of settings.unit_system. The keys are described in docs/gui/projects.md.
 
     python -m pyto.agent.project project.pyto [--output DIR]
 """
@@ -18,6 +19,7 @@ import numpy as np
 
 import pyto.core.bc as bound_cond
 import pyto.core.mat_lib as mat_lib
+import pyto.core.units as units
 import pyto.physics.structural.hex_structural_fea as fea
 import pyto.physics.thermal.hex_thermal_fea as hex_thermal_fea
 import pyto.solve.numpy_backend as lin_solv
@@ -27,7 +29,6 @@ from pyto.core.selections import heat_flux_total, node_set
 
 SI_UNITS = {"length": "m", "force": "N", "stress": "Pa", "mass_density": "kg/m^3", "temperature": "K",
             "heat": "W", "acceleration": "m/s^2"}
-LENGTH_UNITS_PER_M = {"MKS": 1.0, "mmKS": 1000.0, "IPS": 39.37}     # the GUI's Settings.unit_conversions
 SUPPORT_DOFS = {"Fixed XYZ": (0, 1, 2), "Fixed X": (0,), "Fixed Y": (1,), "Fixed Z": (2,)}
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
@@ -55,7 +56,8 @@ def build_mesh(data, project_file):
         nel = box.get("elements") or [max(1, round(v * (n_elements / np.prod(size)) ** (1 / 3))) for v in size]
         mesh.grid_mesh(num_elems=tuple(int(v) for v in nel), elem_size=tuple(float(v) for v in size / np.asarray(nel)))
         return mesh, None
-    mesh.createMeshFromSTLFile(find_stl(data.get("stl_file_path", ""), project_file), nElemsDesired=n_elements)
+    mesh.createMeshFromSTLFile(find_stl(data.get("stl_file_path", ""), project_file), nElemsDesired=n_elements,
+                               scale=units.METRES_PER_STL_UNIT[data.get("stl_unit", "m")])
     return mesh, mesh.stlGeom
 
 
@@ -128,10 +130,13 @@ def boundary_conditions(data, mesh, stl_geom):
         selections["Loads"] = {"nodes": np.unique(np.concatenate([n for n, _ in loads]))}
 
     tbc = data.get("thermalBC") or {}
-    units_per_m = LENGTH_UNITS_PER_M.get((data.get("settings") or {}).get("unit_system", "MKS"), 1.0)
+    settings = data.get("settings") or {}
+    units_per_m = units.UNITS["length"][settings.get("unit_system", "MKS")][0]
+    temperature_unit = settings.get("temperature_unit", "Kelvin")
     fixed_temps, heat = [], []
     for i, e in enumerate(tbc.get("fixed_temps") or [], 1):
-        fixed_temps.append((nodes_of(e, f"fixed temperature {i}"), float(e["temperature"])))
+        fixed_temps.append((nodes_of(e, f"fixed temperature {i}"),
+                            units.to_kelvin(float(e["temperature"]), temperature_unit)))
         selections[f"FixedTemp{i}"] = {"nodes": fixed_temps[-1][0]}
     sources = [(e, True) for e in tbc.get("heat_sources") or []] + [(e, False) for e in tbc.get("total_heat_sources") or []]
     for i, (e, is_flux) in enumerate(sources, 1):
@@ -336,14 +341,15 @@ def export_stl(data, project_file, design, output_dir, smoothing=None):
                                              subtract_voids_from_stl, to_trimesh)
     vtu = pv.read(design)
     smoothing = smoothing or DEFAULT_SMOOTHING
+    scale = 1.0 if (data.get("geometry") or {}).get("box") else units.METRES_PER_STL_UNIT[data.get("stl_unit", "m")]
     domain = pv.Box(bounds=vtu.bounds).triangulate().clean() if (data.get("geometry") or {}).get("box") else \
-        pv.read(find_stl(data.get("stl_file_path", ""), project_file)).clean().triangulate().compute_normals()
+        pv.read(find_stl(data.get("stl_file_path", ""), project_file)).scale(scale).clean().triangulate().compute_normals()
     part = subtract_voids_from_stl(domain, extract_isosurface(vtu, isovalue=0.5, method=smoothing))
     density = np.asarray(vtu.cell_data["density"] if "density" in vtu.cell_data else
                          vtu.point_data_to_cell_data().cell_data["density"], dtype=float)
     ok, ratio = recovered_volume_check(part, float(vtu.compute_cell_sizes()["Volume"][density >= 0.5].sum()))
     os.makedirs(output_dir, exist_ok=True)
-    part.save(os.path.join(output_dir, "design.stl"))
+    part.scale(1 / scale).save(os.path.join(output_dir, "design.stl"))       # in the unit of the project's STL
     return {"stl": "design.stl", "smoothing": smoothing, "triangles": int(part.n_cells),
             "watertight": bool(to_trimesh(part).is_watertight), "volume_ratio": float(ratio),
             "volume_check_ok": bool(ok)}
@@ -368,9 +374,9 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
     start = time.time()
     with open(project_file) as f:
         data = json.load(f)
-    units = str(data.get("units", "SI"))
-    if units.upper() not in ("SI", "MKS"):
-        raise ValueError(f"units {units!r}: the project runner reads SI values only "
+    declared = str(data.get("units", "SI"))
+    if declared.upper() not in ("SI", "MKS"):
+        raise ValueError(f"units {declared!r}: the project runner reads SI values only "
                          f"({', '.join(SI_UNITS.values())}).")
     with_optimization = mode != "analyze" and bool(data.get("optimization"))
     if mode in ("optimize", "check_gradient") and not with_optimization:
@@ -395,9 +401,7 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
     acceleration = [float((data.get("body_force") or {}).get(k, 0.0)) for k in "XYZ"]
     body_force = bound_cond.elem_body_force_from_acceleration(mesh, mat.mass_density, acceleration)
     bcs = (structural_bc(mesh, supports, loads), thermal_bc(mesh, fixed_temps, heat))
-    temperature_unit = {"Celsius": "degC", "Fahrenheit": "degF"}.get(                  # the GUI uses them as typed
-        (data.get("settings") or {}).get("temperature_unit"), "K")
-    results = {"project": os.path.abspath(project_file), "units": {**SI_UNITS, "temperature": temperature_unit},
+    results = {"project": os.path.abspath(project_file), "units": SI_UNITS,
                "elements": int(mesh.num_elems),
                "nodes": int(mesh.num_nodes),
                "solver": solver_used,
@@ -442,7 +446,7 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
         T = np.asarray(fe.solve())
         results["thermal"] = {"solve_time": time.time() - t, "min_temperature": float(T.min()),
                               "max_temperature": float(T.max())}
-        print(f"Thermal: temperature {T.min():.2f} to {T.max():.2f} {temperature_unit}")
+        print(f"Thermal: temperature {T.min():.2f} to {T.max():.2f} K")
     if with_optimization:
         results["optimization"] = optimize(data, physics, mesh, mat, bcs, solver, body_force, selections, output_dir)
         print(f"Optimization: {'success' if results['optimization']['success'] else 'not successful'}"

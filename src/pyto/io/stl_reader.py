@@ -10,7 +10,8 @@ import pyvista as pv
 class STLGeom:
     TOL = 1e-9
 
-    def __init__(self, file_path = None):
+    def __init__(self, file_path = None, scale = 1.0):
+        """scale: metres per unit of the file (0.001 for an STL in mm); the geometry is kept in metres."""
         if (file_path is None) or (not file_path):
             print(f"STLGeom: file path {file_path} invalid.")
             return
@@ -18,6 +19,8 @@ class STLGeom:
             self.mesh = mesh.Mesh.from_file(file_path, mode=mesh.stl.Mode.BINARY) # default
         except:
             self.mesh = mesh.Mesh.from_file(file_path, mode=mesh.stl.Mode.ASCII)
+        if scale != 1.0:
+            self.mesh.vectors *= scale
 
         self.stl_n_triangles = len(self.mesh.vectors)
         self.tri_normals = self.compute_normals_vectorized()

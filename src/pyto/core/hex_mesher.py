@@ -228,10 +228,14 @@ class HexMesher:
 			self.bbox.z.max += dz
 			
 	
-	def createMeshFromSTLFileSingleComponent(self, stlFileName: str,nElemsDesired: int):
+	def _read_stl(self, stlFileName, scale):
+		"""The STL as STLGeom and as a pyvista mesh, in metres (scale: metres per unit of the file)."""
+		self.stlGeom = STLGeom(stlFileName, scale) # stlGeom functionality is sometimes needed
+		self.stlMesh = pv.read(stlFileName).scale(scale) if scale != 1.0 else pv.read(stlFileName)
+
+	def createMeshFromSTLFileSingleComponent(self, stlFileName: str,nElemsDesired: int, scale: float = 1.0):
 		startTime = time.time()
-		self.stlGeom = STLGeom(stlFileName) # stlGeom functionality is sometimes needed
-		self.stlMesh = pv.read(stlFileName)
+		self._read_stl(stlFileName, scale)
 
 		# Extract connected components
 		components = self.stlMesh.connectivity(label=True)
@@ -396,10 +400,10 @@ class HexMesher:
 			raise ValueError(f"Meshing {os.path.basename(stlFileName)} produced no elements. The STL is probably not "
 							 f"a closed solid (open or self-intersecting surface); repair it and retry.")
 
-	def createMeshFromSTLFile(self, stlFileName: str,nElemsDesired: int):
+	def createMeshFromSTLFile(self, stlFileName: str,nElemsDesired: int, scale: float = 1.0):
+		"""Voxel mesh of the STL, in metres; scale: metres per unit of the file (0.001 for an STL in mm)."""
 		startTime = time.time()
-		self.stlGeom = STLGeom(stlFileName) # stlGeom functionality is sometimes needed
-		self.stlMesh = pv.read(stlFileName)
+		self._read_stl(stlFileName, scale)
 
 		# Extract connected components
 		components = self.stlMesh.connectivity(label=True)
@@ -408,7 +412,7 @@ class HexMesher:
 		num_components = components["RegionId"].max() + 1
 		self.num_components = num_components
 		if (num_components == 1):
-			self.createMeshFromSTLFileSingleComponent(stlFileName, nElemsDesired)
+			self.createMeshFromSTLFileSingleComponent(stlFileName, nElemsDesired, scale)
 			self._check_mesh_created(stlFileName)
 			return 
 		# Define voxel spacing (adjust as needed)

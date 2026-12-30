@@ -41,7 +41,7 @@ A `.pyto` file is JSON. The keys are described in `docs/gui/projects.md`; start 
 - **Formulation:** `optimization` holds the objective, the constraints, the method, the filter and the manufacturing options. Expressions are listed in `docs/code/formulation-with-spec.md`.
 
 ## Units
-SI only: m, N, Pa, kg/m³, W, m/s². Temperatures are used as given, in kelvin unless `settings.temperature_unit` says otherwise. STL coordinates are read as metres. Convert mm, MPa or kN before writing the file. A load's `force` is the **total** force, shared equally by the nodes of its selection.
+SI only: m, N, Pa, kg/m³, W, m/s². Three exceptions, as the GUI saves them: STL coordinates are read in `stl_unit` (`m` by default, or `mm` or `in`), fixed temperatures are in `settings.temperature_unit` (kelvin by default), and a heat flux is in W per square length unit of `settings.unit_system`. Results are SI, with temperatures in kelvin. Convert mm, MPa or kN in every other value before writing the file. A load's `force` is the **total** force, shared equally by the nodes of its selection.
 
 ## Workflow
 1. **Write the project** from the user's description.

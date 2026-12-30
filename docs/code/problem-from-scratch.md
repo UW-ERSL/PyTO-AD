@@ -26,7 +26,7 @@ mesh = HexMesher()
 mesh.createMeshFromSTLFile("Models/Cantilever/Cantilever.STL", nElemsDesired=3000)
 mesh.createEdofMatStructural()
 ```
-- STL coordinates are read as **metres**.
+- STL coordinates are read as **metres**. For an STL in mm, pass `scale=1e-3` (metres per unit of the file).
 - Multi-body STLs are meshed as one domain with a component id per element.
 - The element size is chosen automatically: `mesh.elem_size`.
 - A rule of thumb: a structural problem has about `3 * nElemsDesired` unknowns.
