@@ -7,7 +7,7 @@ import json
 from collections import defaultdict
 from PyQt5 import QtWidgets, QtCore
 from PyQt5.QtCore import QSize
-from PyQt5.QtGui import QIcon
+from PyQt5.QtGui import QIcon, QPixmap
 from pyvistaqt import QtInteractor
 from PyQt5.QtCore import pyqtSignal, QObject
 from pyto.io.stl_reader import STLGeom
@@ -453,9 +453,27 @@ class MainWindow(QtWidgets.QMainWindow):
         self.message_text.setText("Welcome to PyTO!")
         message_layout.addWidget(self.message_text)
         
-        # Add to main layout
+        # Add to main layout: the messages, with the PyTO-AD logo next to them, under the sidebar
         self.main_layout.addLayout(self.h_layout, stretch=4)
-        self.main_layout.addWidget(self.message_frame, stretch=1)
+        bottom = QtWidgets.QHBoxLayout()
+        bottom.addWidget(self.message_frame, stretch=1)
+        bottom.addWidget(self.create_logo())
+        self.main_layout.addLayout(bottom, stretch=1)
+
+    def create_logo(self):
+        """The PyTO-AD logo (logo.png, white letters) on a black panel as wide as the sidebar, sharp on high-DPI
+        screens."""
+        dpr = self.devicePixelRatioF()
+        pix = QPixmap(os.path.join(os.path.dirname(__file__), "logo.png"))
+        pix = pix.scaledToWidth(round((self.SIDEBAR_WIDTH - 40) * dpr), QtCore.Qt.SmoothTransformation)
+        pix.setDevicePixelRatio(dpr)
+        logo = QtWidgets.QLabel()
+        logo.setObjectName("pyto_logo")
+        logo.setPixmap(pix)
+        logo.setFixedWidth(self.SIDEBAR_WIDTH)
+        logo.setAlignment(QtCore.Qt.AlignCenter)
+        logo.setStyleSheet("QLabel#pyto_logo { background-color: #111111; border: 2px solid #000000; border-radius: 8px; }")
+        return logo
 
     def create_status_bar(self):
         """Create status bar with version information"""
@@ -6516,6 +6534,10 @@ class ProjectsWindow(QtWidgets.QDialog):
 def main():
     """Start the PyTO GUI (used by `python -m pyto.gui.PyTOGUI` and by run_gui.py in the repository root)."""
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))   # title bar, taskbar, Dock
+    if sys.platform == "win32":     # its own taskbar button, with that icon, instead of python.exe's
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PyTO-AD")
     if sys.platform == "darwin":
         # The GUI is drawn for a light theme (light panel backgrounds); in macOS dark mode Qt would switch the text to
         # white on those panels. Fusion with Qt's default light palette keeps it readable in both modes.

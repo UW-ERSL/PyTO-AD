@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo/pyto-ad-logo-dark.svg">
+    <img src="docs/images/logo/pyto-ad-logo.svg" alt="PyTO-AD logo" width="300">
+  </picture>
+</p>
+
 # PyTO-AD: Python Topology Optimization with Automatic Differentiation
 
 PyTO-AD is a Python library, with a desktop GUI, for **3D topology optimization** of parts on voxel (hexahedral) meshes. You bring an STL of the design space, apply supports and loads, and PyTO-AD finds where material should go to minimize, or maximize, an objective under constraints. Gradients come from **automatic differentiation** (PyTorch autograd through the FE solve), so new objectives and constraints need no hand-derived sensitivities.
