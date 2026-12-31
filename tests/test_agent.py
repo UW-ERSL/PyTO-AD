@@ -136,6 +136,46 @@ def test_gui_saved_project_analysis(tmp_path):
         assert res_mm["structural"][key] == pytest.approx(res["structural"][key], rel=1e-4)
 
 
+def test_a_displacement_far_too_large_for_the_part_is_a_warning(tmp_path):
+    """Young's modulus typed in MPa (210000 for steel) makes the part 1e6 times too soft: analyze still runs, and
+    its reply warns that the displacement is many times the part's size. Steel in Pa gives no warning."""
+    data = json.load(open(EXAMPLE))
+    data["geometry"]["box"]["elements"] = [20, 10, 1]
+    steel = pm.run_project(_write(tmp_path, data), str(tmp_path / "pa"), mode="analyze")
+    assert steel["warnings"] == [] and steel["structural"]["max_displacement"] < 1e-3 * 0.2
+    data["material_data"]["young_modulus"] = 2.1e5
+    in_mpa = pm.run_project(_write(tmp_path, data, "mpa.pyto"), str(tmp_path / "mpa"), mode="analyze")
+    assert len(in_mpa["warnings"]) == 1 and "Young's modulus in Pa" in in_mpa["warnings"][0]
+    assert in_mpa["structural"]["max_displacement"] == pytest.approx(1e6 * steel["structural"]["max_displacement"],
+                                                                     rel=1e-6)
+    # a finished design (evaluate) can also move that much because a support or a load is on void elements
+    part = SimpleNamespace(node_xyz=[[0, 0, 0], [0.2, 0.1, 0.01]])
+    assert "void" not in pm.displacement_warning(0.05, part) and "void" in pm.displacement_warning(0.05, part, True)
+    assert pm.displacement_warning(0.01, part, True) is None
+
+
+def test_only_the_reply_reaches_stdout_without_pyvistaqt_and_pyqt5(tmp_path):
+    """A headless install (no pyvistaqt, no PyQt5): the library prints nothing while it loads, so stdout holds only
+    the JSON reply, which the MCP server and background jobs parse. Stub packages that fail to import stand in for
+    the missing ones; a new process is needed, since this one has loaded the real ones."""
+    import subprocess
+    import sys
+    blocked = tmp_path / "blocked"
+    (blocked / "PyQt5").mkdir(parents=True)
+    for stub in (blocked / "pyvistaqt.py", blocked / "PyQt5" / "__init__.py"):
+        stub.write_text("raise ImportError('not installed (test stub)')\n")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(blocked), os.path.join(REPO, "src")]),
+           "MPLBACKEND": "Agg"}
+    run = lambda *args: subprocess.run([sys.executable, *args], capture_output=True, text=True, env=env,
+                                       cwd=str(tmp_path), timeout=600)
+    loading = run("-c", "import pyto.physics.structural.hex_structural_fea, pyto.gui.hex_plotter as p; "
+                        "assert p.BackgroundPlotter is None and p.QApplication is None")
+    assert loading.returncode == 0 and loading.stdout == "", loading.stderr          # the library alone
+    reply = run("-m", "pyto.agent", "validate", EXAMPLE, "--output", str(tmp_path / "out"))
+    assert reply.returncode == 0, reply.stderr
+    assert json.loads(reply.stdout)["ok"]                                             # nothing else on stdout
+
+
 def test_aggregates_are_stated():
     assert pm.aggregates("Displacement(Tip, y) / 1e-3 + Temperature(All, pnorm)") == \
         {"Displacement(Tip, y)": "mean", "Temperature(All, pnorm)": "pnorm"}

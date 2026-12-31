@@ -30,6 +30,7 @@ from pyto.core.selections import heat_flux_total, node_set
 SI_UNITS = {"length": "m", "force": "N", "stress": "Pa", "mass_density": "kg/m^3", "temperature": "K",
             "heat": "W", "acceleration": "m/s^2"}
 SUPPORT_DOFS = {"Fixed XYZ": (0, 1, 2), "Fixed X": (0,), "Fixed Y": (1,), "Fixed Z": (2,)}
+LARGE_DISPLACEMENT = 0.1      # largest displacement / the part's largest side above which a reply warns
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 
@@ -183,6 +184,26 @@ def thermal_bc(mesh, fixed_temps, heat):
         fixed.update(dict.fromkeys(nodes.tolist(), T))
     return bound_cond.BC(force=q, fixed_dofs=np.array(list(fixed), dtype=int),
                          dirichlet_values=np.array(list(fixed.values()), dtype=float))
+
+
+def displacement_warning(max_displacement, mesh, design=False):
+    """A warning when the largest displacement is more than LARGE_DISPLACEMENT times the part's largest side, else
+    None. Linear analysis assumes small displacements; such a value is usually a unit mistake (Young's modulus in MPa
+    is 1e6 times too soft) or, for a finished design (design=True, evaluate), supports or loads on void elements."""
+    size = float(np.ptp(np.asarray(mesh.node_xyz), axis=0).max())
+    if not size > 0 or not max_displacement > LARGE_DISPLACEMENT * size:
+        return None
+    return (f"The largest displacement, {max_displacement:.3g} m, is {max_displacement / size:.3g} times the part's "
+            f"largest side ({size:.3g} m). Linear analysis assumes small displacements: check the units (Young's "
+            "modulus in Pa, forces in N, densities in kg/m^3, accelerations in m/s^2, and stl_unit for the STL)"
+            + (", and that the design joins the loads to the supports (a support or a load on void elements holds or "
+               "carries almost nothing)" if design else "") + ".")
+
+
+def _warn(results, warning):
+    if warning:
+        results["warnings"].append(warning)
+        print(f"Warning: {warning}")              # in the log as well (a background job's log.txt)
 
 
 def make_solver(physics, mesh, mat, bcs, solver, body_force):
@@ -405,6 +426,7 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
                "elements": int(mesh.num_elems),
                "nodes": int(mesh.num_nodes),
                "solver": solver_used,
+               "warnings": [],
                "selections": {name: len(next(iter(s.values()))) for name, s in selections.items()}}
 
     has_thermal = bool(fixed_temps or heat)
@@ -427,6 +449,9 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
     if mode == "evaluate":
         results["evaluation"] = evaluate(data, physics, mesh, mat, bcs, solver, body_force, selections, analyses,
                                          design)
+        if "structural" in results["evaluation"]:
+            _warn(results, displacement_warning(results["evaluation"]["structural"]["max_displacement"], mesh,
+                                                design=True))
         return _save(results, output_dir, RESULT_FILES[mode], start)
 
     os.makedirs(output_dir, exist_ok=True)
@@ -440,6 +465,7 @@ def run_project(project_file, output_dir=None, mode="run", design=None, smoothin
                                      max_von_mises=float(np.max(np.asarray(fe.vonMisesStress))))
         print(f"Structural: max displacement {fe.max_deformation:.4e} m, "
               f"max von Mises {results['structural']['max_von_mises']:.4e} Pa")
+        _warn(results, displacement_warning(results["structural"]["max_displacement"], mesh))
     if "thermal" in analyses:
         fe = make_solver("thermal", mesh, mat, bcs, solver, body_force)
         t = time.time()

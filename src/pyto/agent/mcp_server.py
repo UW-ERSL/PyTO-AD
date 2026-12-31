@@ -21,7 +21,8 @@ INSTRUCTIONS = (
     "(check each selection's node count), state the loads, supports, objective, constraints with limits and the "
     "aggregates to the user, optionally analyze and check_gradient, then optimize (a job: poll it with job). Report "
     "optimization.success (not ok), each constraint's final_design value against its limit, stop_reason, message, "
-    "stress_peak.ratio for stress constraints, and final_design_is_binary. evaluate re-analyzes the design under other "
+    "stress_peak.ratio for stress constraints, final_design_is_binary, and every entry of warnings (e.g. a displacement "
+    "that suggests a unit mistake). evaluate re-analyzes the design under other "
     "loads (same geometry and elements); export writes design.stl. Formulations that call Python files are refused.")
 
 _PROJECT = {"type": ["string", "object"],

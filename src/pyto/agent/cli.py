@@ -26,7 +26,6 @@ import time
 import traceback
 
 from pyto.agent import jobs
-from pyto.agent.project import run_project
 
 COMMANDS = ("validate", "analyze", "check_gradient", "optimize", "evaluate", "export")
 JOB_COMMANDS = ("job", "cancel")
@@ -68,6 +67,9 @@ def main(argv=None):
     start, error = time.time(), None
     try:
         with _stdout_to_stderr():
+            # imported here: what the library writes to stdout while loading goes to stderr too, and a failed
+            # import is an {"ok": false} reply
+            from pyto.agent.project import run_project
             reply = {"ok": True, "command": args.command, "output": output_dir,
                      "result": run_project(args.target, output_dir, mode=args.command, design=args.design,
                                            smoothing=args.smoothing)}

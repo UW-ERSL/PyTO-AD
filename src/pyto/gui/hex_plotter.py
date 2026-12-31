@@ -23,9 +23,10 @@ import matplotlib.colors as mcolors
 try:
     from pyvistaqt import BackgroundPlotter
     from PyQt5.QtWidgets import QApplication
-except ImportError:
-    print("For real-time plotting, install: pip install pyvistaqt PyQt5")
-    
+except ImportError:      # only the standalone real-time window needs them; nothing is printed here, since stdout
+    BackgroundPlotter = QApplication = None      # may carry a reply (python -m pyto.agent)
+
+
 def format_value(val):
     """Format values based on magnitude for annotations."""
     abs_val = abs(val)
@@ -722,6 +723,8 @@ class HexFEAPlotter:
         else:
             # Standalone mode - create/use BackgroundPlotter
             if not hasattr(self, '_rt_plotter'):
+                if BackgroundPlotter is None or QApplication is None:
+                    raise ImportError("Real-time plotting needs pyvistaqt and PyQt5: pip install pyvistaqt PyQt5")
                 # Get or create QApplication
                 app = QApplication.instance()
                 if app is None:

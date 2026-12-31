@@ -47,13 +47,13 @@ SI only: m, N, Pa, kg/m³, W, m/s². Three exceptions, as the GUI saves them: ST
 1. **Write the project** from the user's description.
 2. **Run `validate`.** Check `result.selections`: each support and load must have the number of nodes you expect. For example, a face of an nx × ny element grid has (nx+1)(ny+1) nodes. A selection with no nodes is an error. Read `formulation.warnings`.
 3. **State the choices below to the user,** and get agreement before a long run.
-4. **Optionally run `analyze`.** The full design's displacement and stress help to choose sensible limits.
+4. **Optionally run `analyze`.** The full design's displacement and stress help to choose sensible limits. Its `warnings` catch unit mistakes before a long run: a displacement above a tenth of the part's largest side usually means a value in the wrong unit, such as Young's modulus in MPa.
 5. **Optionally run `check_gradient`** before a long run, or after writing a new formulation. Each function's `max_rel_error` should be below the `tolerance`.
 6. **Run `optimize`** (with `--background` for a long run; then poll `job`).
 7. **Report the outcome.**
    - Report `optimization.success`, not `ok`. `ok` only means the call ran.
    - Give each constraint's `final_design` value against its `limit`.
-   - Give the `stop_reason` and any warning in `message`.
+   - Give the `stop_reason` and any warning in `message`, and every entry of `warnings` (analyze, optimize, evaluate).
    - With a `MaxStress()` or `StressFailureFactor()` constraint, give `stress_peak.ratio`: the true peak von Mises stress of the final design over the limit. `success` doesn't include it. Above 1, say the design is overstressed at some point. On a voxel mesh that point may be a staircase corner, which a finer mesh or a smoothed (STL) design would show.
    - Say whether `final_design_is_binary` is true (a 0/1 design) or false (the grey design was kept, and the message says why).
    - If `solver` is not the one the project asks for (`SPSOLVE ...: PARDISO is not installed`, e.g. on macOS), say so: the results are the same, large runs are slower.
