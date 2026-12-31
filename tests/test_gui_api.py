@@ -61,9 +61,13 @@ def test_plot_temperature_accepts_grad_tracked_solution(thermal_fe_solver, tmp_p
     assert (tmp_path / "T.png").exists()
 
 
+@pytest.mark.filterwarnings("error::pyvista.core.errors.PyVistaDeprecationWarning",
+                            "error::pyvista.core.errors.PyVistaFutureWarning")
 def test_multibody_stl_with_open_edges_meshes_and_empty_mesh_raises(capsys):
     # SpindleAssembly: 2 bodies, 200 open edges. The multi-body mesher used to print "Model has open edges" and
     # return with no mesh, and the GUI then failed with "HexMesher has no attribute elemArray".
+    # A PyVista deprecation or future warning in the mesher fails the test: such a call may break with the next
+    # PyVista (pv.voxelize did in 0.49). The open surface goes through both inside tests of the mesher.
     from pyto.core.hex_mesher import HexMesher
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     mesher = HexMesher()

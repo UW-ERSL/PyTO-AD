@@ -7,6 +7,18 @@ import os
 import pyvista as pv # pip install pyvista
 
 
+def _inside(mesh, surface, check_surface=False):
+	"""True for each point of mesh inside the closed surface (vtkSelectEnclosedPoints, tolerance 0). pyvista 0.47
+	replaced select_enclosed_points (array SelectedPoints) by select_interior_points (array selected_points), whose
+	'cell_locator' method is the same test. Raises RuntimeError if check_surface and the surface is not closed."""
+	if hasattr(mesh, "select_interior_points"):
+		out = mesh.select_interior_points(surface, method="cell_locator", check_surface=check_surface,
+		                                  locator_tolerance=0.0).point_data["selected_points"]
+	else:
+		out = mesh.select_enclosed_points(surface, tolerance=0.0, check_surface=check_surface).point_data["SelectedPoints"]
+	return np.asarray(out).view(np.bool_)
+
+
 def _voxelize(stl, elem_size):
 	"""Voxel mesh (hexahedra) of a closed surface on a grid of spacing elem_size starting at its lower bounds.
 
@@ -22,12 +34,7 @@ def _voxelize(stl, elem_size):
 		h = np.broadcast_to(np.asarray(elem_size, float), (3,))
 		axes = [np.arange(b[2 * i], b[2 * i + 1], h[i]) for i in range(3)]
 		grid = pv.UnstructuredGrid(pv.StructuredGrid(*np.meshgrid(*axes, indexing="ij")))
-		if hasattr(grid, "select_interior_points"):     # pyvista >= 0.47; the same vtkSelectEnclosedPoints test
-			inside = grid.select_interior_points(surface, method="cell_locator", check_surface=False,
-			                                     locator_tolerance=0.0).point_data["selected_points"]
-		else:
-			inside = grid.select_enclosed_points(surface, tolerance=0.0, check_surface=False).point_data["SelectedPoints"]
-		return grid.extract_points(np.asarray(inside).view(np.bool_))
+		return grid.extract_points(_inside(grid, surface))
 	b = np.asarray(stl.bounds)
 	h = np.asarray(elem_size, float)
 	n = np.maximum(np.round((b[1::2] - b[0::2]) / h).astype(int), 1)
@@ -452,25 +459,20 @@ class HexMesher:
 		# Create a PolyData object from the cell centers for easier processing
 		centers_polydata = pv.PolyData(cell_centers)
 
+		# each body's surface: its own STL triangles and only their points (no extract_surface, whose arguments
+		# differ between pyvista versions). Unused points would enlarge the surface's bounds, which the inside test
+		# uses: on an open surface that changes which cells are inside.
+		faces, regions = components.regular_faces, components.cell_data["RegionId"]
 		for i in range(num_components):
-			# Extract individual component
-			component = components.threshold([i, i], scalars="RegionId")
-			component_polydata = component.extract_surface()
-
-            # use select_enclosed_points to find cells inside the component
+			used, triangles = np.unique(faces[regions == i], return_inverse=True)
+			surface = pv.PolyData.from_regular_faces(components.points[used], triangles.reshape(-1, 3))
+			# the cells whose centre is inside this body
 			try:
-				selection = centers_polydata.select_enclosed_points(component_polydata, tolerance=0.0, check_surface=True)
-			except Exception as e:
+				mask = _inside(centers_polydata, surface, check_surface=True)
+			except Exception:
 				print(f"Surface is not closed")
-				selection = centers_polydata.select_enclosed_points(component_polydata, tolerance=0.0, check_surface=False)
-            
-            # Get the mask of points that are inside the component
-			if 'SelectedPoints' in selection.point_data:
-				mask = selection.point_data['SelectedPoints'].astype(bool)
-			else:
-			# Alternatively try the InsidePoints array
-				mask = selection.point_data.get('InsidePoints', np.zeros(len(cell_centers))).astype(bool)
-			
+				mask = _inside(centers_polydata, surface)
+
 			# Assign component ID to the cells that are inside this component
 			# Only assign if not already assigned (priority to lower component IDs)
 			empty_cells = component_ids == 0
