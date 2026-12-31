@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyto-ad"                     # distribution name; the import name is pyto
-version = "0.1.0"
+version = "0.2.0"
 description = "PyTO-AD: 3D topology optimization on voxel meshes from STL files, with automatic differentiation"
 readme = "Readme.md"
 license = { file = "LICENSE" }
