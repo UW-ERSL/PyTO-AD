@@ -51,10 +51,14 @@ DENSITY_CMAP = LinearSegmentedColormap.from_list("pyto_density", ["white", "#3E8
 # open them; Qt's own file dialog works there.
 FILE_DIALOG_OPTIONS = (QtWidgets.QFileDialog.DontUseNativeDialog if sys.platform == "darwin"
                        else QtWidgets.QFileDialog.Options())
+# Qt draws a point as one pixel on macOS (72 dpi) and as 4/3 of a pixel on Linux and Windows (96 dpi). The layout is in
+# pixels (the sidebar, its badges, the info bar), so on macOS the font sizes are scaled to keep the same proportions.
+FONT_SCALE = 4 / 3 if sys.platform == "darwin" else 1.0
+INTERFACE_SIZES = (100, 125, 150)      # Display Options -> Interface size, in %; Qt scales the whole GUI at its start
 #---------------------------------------------------------------------------
 def gui_settings():
-    """What the GUI keeps between sessions: the window geometry, the log height and the last folder. An INI file
-    in the user's config folder (~/.config/PyTO-AD/PyTO-AD.ini on Linux)."""
+    """What the GUI keeps between sessions: the window geometry, the log height, the last folder and the interface
+    size. An INI file in the user's config folder (~/.config/PyTO-AD/PyTO-AD.ini on Linux)."""
     return QtCore.QSettings(QtCore.QSettings.IniFormat, QtCore.QSettings.UserScope, "PyTO-AD", "PyTO-AD")
 
 
@@ -400,10 +404,11 @@ def tool_icon(name, size=18):
 
 
 def styled_label(text="", pt=10, color="#1F2328", weight=QtGui.QFont.Normal, spacing=0.0):
-    """A QLabel in a point size, colour and weight (spacing: extra letter spacing in pixels)."""
+    """A QLabel in a point size (scaled by FONT_SCALE), colour and weight (spacing: extra letter spacing in
+    pixels)."""
     label = QtWidgets.QLabel(text)
     font = label.font()
-    font.setPointSizeF(pt)
+    font.setPointSizeF(pt * FONT_SCALE)
     font.setWeight(weight)
     if spacing:
         font.setLetterSpacing(QtGui.QFont.AbsoluteSpacing, spacing)
@@ -465,9 +470,10 @@ class SidebarStep(QtWidgets.QPushButton):
             label.setText(text)
             label.setVisible(bool(text))
             label.setStyleSheet(f"color: {TEXT_COLOR[state]}; background: transparent; border: none;")
-        # taller with a subtitle (a button's size ignores its layout)
-        self.setFixedHeight(6 + self.title.sizeHint().height() + (self.subtitle.sizeHint().height()
-                                                                   if self.subtitle.text() else 0))
+        # the 18 px badge or the text (taller with a subtitle), whichever is taller, and the margins (a button's size
+        # ignores its layout)
+        text = self.title.sizeHint().height() + (self.subtitle.sizeHint().height() if self.subtitle.text() else 0)
+        self.setFixedHeight(6 + max(18, text))
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -685,13 +691,8 @@ class MainWindow(QtWidgets.QMainWindow):
         
         self.message_text = QtWidgets.QTextEdit()
         self.message_text.setMinimumHeight(40)
-        self.message_text.setStyleSheet("""
-            QTextEdit {
-                background-color: #F0F0F0;
-                color: #000000;
-                font-size: 10pt;
-            }
-        """)
+        self.message_text.setStyleSheet(f"QTextEdit {{ background-color: #F0F0F0; color: #000000; "
+                                        f"font-size: {10 * FONT_SCALE:.3g}pt; }}")
         self.message_text.setReadOnly(True)
         self.message_text.setText("Welcome to PyTO-AD!")
         message_layout.addWidget(self.message_text)
@@ -730,14 +731,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def create_status_bar(self):
         """Create status bar with version information"""
         status_bar = self.statusBar()
-        status_bar.setStyleSheet("""
-            QStatusBar {
-                background-color: #F0F0F0;
-                color: #000000;
-                font-size: 9pt;
-            }
-            QStatusBar QLabel { color: #000000; }
-        """)
+        status_bar.setStyleSheet(f"QStatusBar {{ background-color: #F0F0F0; color: #000000; "
+                                 f"font-size: {9 * FONT_SCALE:.3g}pt; }} QStatusBar QLabel {{ color: #000000; }}")
         
         labels_config = [(f"PyTO-AD {pyto_version()}. Open source under the GNU GPL v3.0 (see LICENSE).", "")]
         
@@ -5716,6 +5711,16 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
         animate_layout.addWidget(animate_btn)
         layout.addLayout(animate_layout)
 
+        size_layout = QtWidgets.QHBoxLayout()
+        size_layout.addWidget(QtWidgets.QLabel("Interface size"))
+        self.interface_size_combo = QtWidgets.QComboBox()
+        self.interface_size_combo.addItems([f"{size} %" for size in INTERFACE_SIZES])
+        self.interface_size_combo.setCurrentText(f"{gui_settings().value('interface_size', 100, type=int)} %")
+        self.interface_size_combo.setToolTip("The size of the text, the sidebar and the windows. It takes effect when "
+                                             "PyTO-AD starts again.")
+        size_layout.addWidget(self.interface_size_combo)
+        layout.addLayout(size_layout)
+
         self.create_control_buttons(layout)
 
     def create_cutting_control(self, layout, label, default_value):
@@ -5755,7 +5760,13 @@ class DisplayOptionsWindow(QtWidgets.QDialog):
                          self.show_structural_loads_checkbox, self.show_thermal_loads_checkbox,
                          self.show_topopt_options_checkbox]:
             checkbox.stateChanged.connect(self.update_display)
+        self.interface_size_combo.currentTextChanged.connect(self.set_interface_size)
         self.update_checkbox_states()
+
+    def set_interface_size(self, text):
+        """Keeps the interface size for the next start (apply_interface_size)."""
+        gui_settings().setValue("interface_size", int(text.split()[0]))
+        self.parent.message_text.append(f"Interface size {text}: it takes effect when PyTO-AD starts again.")
 
     def update_checkbox_states(self):
         has_structural = (
@@ -6717,8 +6728,17 @@ def show_error(kind, error, tb):
     box.exec_()
 
 
+def apply_interface_size():
+    """Display Options -> Interface size: Qt scales the whole GUI (text, sidebar, icons, windows) by QT_SCALE_FACTOR,
+    which it reads when the QApplication is made. A QT_SCALE_FACTOR already set in the environment is kept."""
+    size = gui_settings().value("interface_size", 100, type=int)
+    if size in INTERFACE_SIZES[1:]:
+        os.environ.setdefault("QT_SCALE_FACTOR", f"{size / 100:g}")
+
+
 def main():
     """Start the PyTO GUI (used by `python -m pyto.gui.PyTOGUI` and by run_gui.py in the repository root)."""
+    apply_interface_size()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(sys.argv)
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))   # title bar, taskbar, Dock
     sys.excepthook = show_error
@@ -6741,7 +6761,10 @@ def main():
         for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
             pal.setColor(QPalette.Disabled, role, QColor("#A0A0A0"))
         app.setPalette(pal)
-    app.setStyleSheet("* { font-size: 10pt; }")
+    # 10 pt by default; the font, not a style sheet, so that the labels keep their own sizes (styled_label)
+    font = app.font()
+    font.setPointSizeF(10 * FONT_SCALE)
+    app.setFont(font)
     window = MainWindow()
     window.show()
     return app.exec_()

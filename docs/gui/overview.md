@@ -22,6 +22,7 @@ Start it with `python run_gui.py` from the repository folder; see [Installation]
 - **3D view (left):** the part, the loads and supports, the mesh, and results. Rotate with the left mouse button, pan with the middle one, zoom with the wheel.
 - **Message area:** progress and results of every action. Drag the bar above it to make it taller. The window size and this height are kept for the next session.
 - **Status bar:** the PyTO-AD version. **Help** gives the version and links to this guide and the source.
+- **Interface size:** **Display Options → Interface size** (100, 125 or 150 %) makes the text, the sidebar and the windows larger, for a large or full-screen window. It takes effect when PyTO-AD starts again.
 
 Closing the window asks first while an optimization runs, or when the part has changes that aren't saved in a project. A long action (meshing, an analysis, a check) shows the busy cursor. An unexpected error opens a message box with the details instead of closing the GUI.
 
@@ -39,7 +40,7 @@ Closing the window asks first while an optimization runs, or when the part has c
 | **TopOpt Options** | TopOpt Options | symmetry, extrusion, cyclic symmetry, keep fixed faces | [Manufacturing options](manufacturing-options.md) |
 | **TopOpt Execute** | TopOpt Execute | objective, constraints, method, gradient; validate; optimize | [Optimization setup](optimization-setup.md) |
 | **TopOpt Postprocess** | TopOpt Postprocess | smooth STL of the result; tetrahedral mesh | [Export](../postprocessing/export.md) |
-| **Display Options** | Display Options | what the 3D view shows; save an image; animate | – |
+| **Display Options** | Display Options | what the 3D view shows; save an image; animate; the interface size | – |
 | **Projects** | Projects | save and load everything | [Projects](projects.md) |
 | **Help** | – | version and links to this guide and the source | – |
 

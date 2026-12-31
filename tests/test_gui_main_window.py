@@ -280,6 +280,37 @@ def test_window_size_and_last_folder_are_kept_for_the_next_session(win, monkeypa
     assert os.path.normpath(starts[1]) == os.path.dirname(CANTILEVER)
 
 
+def test_a_sidebar_step_is_never_shorter_than_its_badge(win):
+    """On macOS a point is one pixel, so a step's text can be shorter than its 18 px badge: the step stays 6 + 18 px
+    tall instead of cutting the badge and its own border off."""
+    import pyto.gui.PyTOGUI as G
+    step = G.SidebarStep("Units")
+    font = step.title.font()
+    font.setPointSizeF(6)
+    step.title.setFont(font)
+    step.show_state("done")
+    assert step.height() == 6 + 18
+
+
+def test_the_interface_size_is_kept_and_applied_at_the_next_start(win, monkeypatch):
+    win, asked = win
+    import pyto.gui.PyTOGUI as G
+    dialog = G.DisplayOptionsWindow(win)
+    assert dialog.interface_size_combo.currentText() == "100 %"
+    dialog.interface_size_combo.setCurrentText("125 %")
+    assert "Interface size 125 %" in win.message_text.toPlainText()
+    monkeypatch.delenv("QT_SCALE_FACTOR", raising=False)
+    G.apply_interface_size()                           # main() calls it before it makes the QApplication
+    assert os.environ["QT_SCALE_FACTOR"] == "1.25"
+    monkeypatch.setenv("QT_SCALE_FACTOR", "2")         # one set by the user wins
+    G.apply_interface_size()
+    assert os.environ["QT_SCALE_FACTOR"] == "2"
+    dialog.interface_size_combo.setCurrentText("100 %")
+    monkeypatch.delenv("QT_SCALE_FACTOR")
+    G.apply_interface_size()
+    assert "QT_SCALE_FACTOR" not in os.environ
+
+
 def test_results_stay_in_a_temporary_folder_until_the_project_is_saved(win, tmp_path, monkeypatch):
     win, asked = win
     import pyto.gui.PyTOGUI as G
