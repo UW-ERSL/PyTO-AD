@@ -5642,6 +5642,7 @@ class TopOptResultsWindow(QtWidgets.QDialog):
         for name in list(self.parent.plotter.actors.keys()):
             self.parent.plotter.remove_actor(name, reset_camera=False)
         tetmesh.plot(plotter=self.parent.plotter)
+        self.parent.message_text.append(f"Tet mesh: {tetmesh.num_nodes} nodes, {tetmesh.num_elems} elements.")
 #----------------------------------------------------------------------------
 class DisplayOptionsWindow(QtWidgets.QDialog):
     def __init__(self, parent):

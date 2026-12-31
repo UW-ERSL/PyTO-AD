@@ -311,6 +311,26 @@ def test_the_interface_size_is_kept_and_applied_at_the_next_start(win, monkeypat
     assert "QT_SCALE_FACTOR" not in os.environ
 
 
+def test_generate_tetmesh_meshes_the_optimized_stl_and_logs_its_counts(win):
+    """TopOpt Postprocess -> Generate TetMesh used to fail with "QtInteractor has no attribute 'add_title'": the tet
+    mesh plot titled the GUI's 3D view. A box stands in for the optimized STL."""
+    win, asked = win
+    pytest.importorskip("tetgen")
+    pytest.importorskip("trimesh")
+    import pyvista as pv
+    import pyto.gui.PyTOGUI as G
+    with contextlib.redirect_stdout(io.StringIO()):
+        win.load_stl(CANTILEVER)
+    pv.Box(bounds=(0, 2, 0, 1, 0, 0.1)).triangulate().save(G.result_file(win, "_optimized.stl"))
+    post = G.TopOptResultsWindow(win)
+    post.tet_elem_spin.setValue(500)
+    with contextlib.redirect_stdout(io.StringIO()):
+        post.generate_tetmesh()
+    assert win.tetmesh.num_elems > 0 and asked == []
+    assert (f"Tet mesh: {win.tetmesh.num_nodes} nodes, {win.tetmesh.num_elems} elements."
+            in win.message_text.toPlainText())
+
+
 def test_results_stay_in_a_temporary_folder_until_the_project_is_saved(win, tmp_path, monkeypatch):
     win, asked = win
     import pyto.gui.PyTOGUI as G

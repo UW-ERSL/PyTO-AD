@@ -499,18 +499,21 @@ class TetMesher:
             f"Y {unit}",
             f"Z {unit}"
         ]
-        # Plot with scaled axes labels
-        if plotter is None:
+        # Plot with scaled axes labels. The title, the axes and show() only in a window of its own: the GUI's 3D view
+        # (a QtInteractor, which has no add_title) keeps its own axes, and the GUI logs the counts.
+        own_window = plotter is None
+        if own_window:
             plotter = pv.Plotter()
         pv_mesh = pv.UnstructuredGrid({pv.CellType.TETRA: self.elems}, scale*self.node_xyz)
         plotter.add_mesh(pv_mesh, show_edges=True)
         plotter.show_grid(
             xtitle=labels[0], ytitle=labels[1], ztitle=labels[2]
         )
-        print(f"Number of nodes: {self.num_nodes}, Number of elements: {self.num_elems}") 
-        plotter.add_title(f"{title} (Nodes: {self.num_nodes}, Elems: {self.num_elems})", font_size=10)
-        plotter.show_axes()
-        plotter.show()
+        print(f"Number of nodes: {self.num_nodes}, Number of elements: {self.num_elems}")
+        if own_window:
+            plotter.add_title(f"{title} (Nodes: {self.num_nodes}, Elems: {self.num_elems})", font_size=10)
+            plotter.show_axes()
+            plotter.show()
 
     def plotField(self, field, show_edges =  True, show_scalar_bar = True, show_grid = False):
         plotter = pv.UnstructuredGrid({pv.CellType.TETRA: self.elems}, self.node_xyz)

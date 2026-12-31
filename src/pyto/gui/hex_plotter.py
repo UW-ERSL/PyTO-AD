@@ -72,9 +72,8 @@ class HexFEAPlotter:
         if hasattr(plotter, 'add_title'):
             # Regular pv.Plotter has add_title()
             plotter.add_title(title, font_size=font_size)
-        else:
-            # QtInteractor/BackgroundPlotter - use add_text() instead
-            pass
+        # else: the GUI's 3D view (QtInteractor) or a BackgroundPlotter: no title; the GUI shows the part in its
+        # info bar and the results in its message area
     
     def _safe_show(self, plotter, interactive_update=True, auto_close=True):
         if hasattr(plotter, 'iren'):
@@ -163,7 +162,7 @@ class HexFEAPlotter:
             plotter.add_mesh(pv_mesh, show_edges=True, color='lightgreen', 
                         edge_color='black', line_width=1)
         if title:
-            self._safe_add_title(title, font_size=8)
+            self._safe_add_title(plotter, title, font_size=8)
        
         if camera_position is not None:
             if (camera_position == 'iso'):
